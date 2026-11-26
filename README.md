@@ -1,33 +1,58 @@
 # my-herdr-setting
 
-Personal Herdr Desktop settings for Windows and Linux. The `my-main` layout includes Better Sidebar and places Codex and Claude subscription usage cards directly above Settings.
+Herdr Desktop settings for Windows and Linux. The `my-main` layout uses Better Sidebar and places Codex and Claude subscription usage cards directly above Settings.
 
 ## Install
 
-Install [Herdr Desktop](https://herdr.dev/download/) and PowerShell 7. Make `pwsh` available on the Herdr process PATH. Sign in to the Codex CLI and Claude Code on the machine that runs Herdr.
+Install [Herdr Desktop](https://herdr.dev/download/) and [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell). Sign in to Codex CLI and Claude Code on the machine running Herdr. Run the commands below from the repository root.
 
-From the repository root on Windows:
+### Windows
+
+Make `pwsh.exe` available on PATH, then run:
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File ./herdr/Install.ps1 -WithoutClaudeHud
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./herdr/Install.ps1
 ```
 
-From the repository root on Linux:
+### Linux
+
+Install PowerShell 7 using the instructions for your Linux distribution. Check that Herdr can inherit the tools from your shell:
 
 ```sh
-pwsh -NoProfile -File ./herdr/Install.ps1 -WithoutClaudeHud
+command -v herdr-app
+command -v pwsh
+command -v codex
+command -v claude
+pwsh -NoProfile -File ./herdr/Install.ps1
 ```
 
-The installer copies settings and keys, the `my-main` layout, both mods, and the hc templates. It backs up changed files under `backups/my-setting-*` in the Herdr app home. Open Herdr and select `my-main` if the window was closed during installation. The Alice Dive templates require that project and its agent definitions. Their instructions also refer to the project's media library.
+If a tool is installed in a user directory such as `~/.local/bin`, add that directory to PATH before starting Herdr. If Herdr is already open with an older PATH, reopen it from a shell where the commands above resolve.
 
-Without `-WithoutClaudeHud`, the installer chains the existing Claude Code status-line command. With the switch, Claude Code runs only the quota collector. Claude HUD can be uninstalled separately. Open a new Claude Code session and send a normal prompt to populate its quota card.
+### Open the layout
 
-## Usage cards
+The installer copies the layout, keybindings, app settings, mods, and hc templates. It selects `my-main` if the desktop window is open. Otherwise, open Herdr and select `my-main` in the layout picker.
 
-- **Codex** refreshes once a minute through its local App Server quota method. The lookup does not send a model prompt.
-- **Claude** saves the provider's status-line quota after a response. Herdr refreshes the local snapshot every 10 seconds. The refresh does not call a model.
-- Each card displays the plan and the percentage **used** in the 5-hour and weekly windows. Amber starts at 75%, and red starts at 90%. Hover to see reset times and the last update. `No data` means Claude or Codex omitted the window, or the last value has expired.
+By default the installer preserves the existing Claude Code status line and runs the quota collector alongside it. Add `-WithoutClaudeHud` to the install command to use only the quota collector. Open a new Claude Code session and send a normal prompt to populate the Claude card.
 
-Configuration roots follow `HERDR_APP_HOME`, `XDG_CONFIG_HOME`, and `CLAUDE_CONFIG_DIR` where applicable. On Windows, hc defaults to `%APPDATA%/herdr-core`. On Linux, it defaults to `~/.config/herdr-core`. Sessions, credentials, machine connections, and quota snapshots are local.
+The Alice Dive hc templates require that project and its agent definitions. Some template instructions refer to that project's media library.
 
-Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods). Its license and notices are included with the mod.
+## Paths and backups
+
+| Component | Windows default | Linux default | Override |
+| --- | --- | --- | --- |
+| Herdr Desktop | `%USERPROFILE%/.config/herdr-app` | `~/.config/herdr-app` | `HERDR_APP_HOME`, then `$XDG_CONFIG_HOME/herdr-app` |
+| herdr-core | `%APPDATA%/herdr-core` | `~/.config/herdr-core` | `$XDG_CONFIG_HOME/herdr-core` |
+| Claude Code settings | `%USERPROFILE%/.claude/settings.json` | `~/.claude/settings.json` | `$CLAUDE_CONFIG_DIR/settings.json` |
+
+The installer backs up files it replaces under `backups/my-setting-*` inside the Herdr app home. To restore a previous file, copy its counterpart under `app/`, `core/`, or `claude/` from that backup to the corresponding configuration root. Credentials, machine connections, live sessions, and quota snapshots stay local.
+
+## Check the usage cards
+
+1. Open `my-main` and look above Settings for both cards. Each shows the plan and the percentage **used** in the 5-hour and weekly windows.
+2. Wait up to one minute for a Codex refresh. The collector reads account limits from the local Codex App Server.
+3. After a Claude Code response, allow up to 10 seconds for Herdr to read the local snapshot. A missing or expired window shows `No data`.
+4. Hover over a card to see the last update and the reset time for available windows. Amber begins at 75% used and red begins at 90%.
+
+Both refresh paths read usage data without sending a model prompt. If the cards do not load, run `herdr-app status` and check that the running desktop inherited the PATH described above.
+
+Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods). The mod includes its upstream license and notices.

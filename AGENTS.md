@@ -1,9 +1,17 @@
 # Herdr settings
 
-- Make changes under `herdr/`. Treat these files as the source for installed settings.
+## Source and behavior
+
+- Treat `herdr/` as the source for installed settings. Edit it before applying changes to a running Herdr instance.
 - `herdr/app/layouts/my-main.json` owns the sidebar layout. Keep `agent-quota` immediately above `sidebar-footer`.
-- `herdr/app/mods/agent-quota/` owns the usage UI and collectors. Follow the shipped Herdr Desktop mod guide in the local app home for runtime APIs.
-- Keep the Codex lookup on `account/rateLimits/read` and the Claude collector on the official status-line payload. Show percentage used and handle missing windows separately from zero usage.
-- Keep installers and collectors compatible with PowerShell 7 on Windows and Linux. Keep Claude's existing status line when the installer is run without `-WithoutClaudeHud`.
-- Leave generated mod typings, authentication files, running session state, quota snapshots, and backups out of Git. Preserve bundled licenses when updating Better Sidebar.
-- Verify the installer using isolated configuration roots when changing paths or settings. For UI changes, run `herdr-app check <mod-folder>` and inspect the live sidebar. Validate template arguments with `hc templates` when changing template commands.
+- `herdr/app/mods/agent-quota/` owns the usage UI and collectors. Consult the guide shipped with the installed Herdr Desktop for mod APIs.
+- Fetch Codex quota through `account/rateLimits/read` and collect Claude quota from its official status-line payload. Distinguish missing or expired windows from 0% used.
+- Keep the shared installer and collectors compatible with PowerShell 7 on Windows and Linux. Respect the configuration roots in README.md. Preserve the existing Claude status line unless the installer receives `-WithoutClaudeHud`.
+- Keep generated mod typings, authentication files, session state, quota snapshots, and backups out of Git. Preserve bundled licenses when updating Better Sidebar.
+
+## Verification
+
+- For installer and collector changes, use isolated configuration roots. Check default paths and overrides on each platform, repeat the install to check idempotence, and verify backup and Claude status-line handling with fixtures. Use paths containing spaces in fixtures.
+- For layout or UI changes, run `herdr-app check <mod-folder>`, then inspect `my-main` in the running desktop. Verify the Settings placement, both providers, and a missing quota window.
+- For hc template changes, verify registration with `hc templates` and check how the configured command resolves on the target platform.
+- Report installer and fixture checks separately from live desktop and signed-in provider verification. Keep the README commands and refresh intervals in sync with the code.
