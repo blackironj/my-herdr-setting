@@ -14,7 +14,7 @@ delivery = "herdr"
 
 # One line per agent instead of the default two.
 [ui.sidebar.agents]
-rows = [["state_icon", "tab"]]
+rows = [["state_icon", "terminal_title_stripped"]]
 
 # The lazy-restore plugin resumes agent panes when their space is focused.
 [session]
