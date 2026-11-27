@@ -42,6 +42,12 @@
           ]
         },
         {
+          "id": "lazy-restore",
+          "type": "block",
+          "size": { "px": 22 },
+          "content": { "mod": "lazy-restore" }
+        },
+        {
           "type": "block",
           "size": {
             "px": 174

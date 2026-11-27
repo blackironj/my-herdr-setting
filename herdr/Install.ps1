@@ -12,6 +12,9 @@ $app = [IO.Path]::GetFullPath($app)
 $claude = [IO.Path]::GetFullPath($claude)
 $backup = Join-Path $app ('backups/my-setting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffff'))
 $utf8 = [Text.UTF8Encoding]::new($false)
+$null = Get-Command node -CommandType Application -ErrorAction Stop
+& node -e 'if (Number(process.versions.node.split(".")[0]) < 20) { console.error("Node.js 20 or later is required."); process.exit(1); }'
+if ($LASTEXITCODE -ne 0) { throw 'Node.js 20 or later is required for lazy session restore.' }
 
 function Install-File($Destination, $BackupName, $Content) {
     if ([IO.File]::Exists($Destination)) {
@@ -56,6 +59,23 @@ if ($settings.statusLine.command -cne $command) {
     $settings.statusLine.command = $command
     $json = ($settings | ConvertTo-Json -Depth 100) + [Environment]::NewLine
     Install-File $settingsPath 'claude/settings.json' ($utf8.GetBytes($json))
+}
+
+$configure = Join-Path $app 'mods/lazy-restore/configure.mjs'
+$codex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+foreach ($target in @(
+    @{ Kind = 'claude'; Path = $settingsPath; Backup = 'claude/settings.json' },
+    @{ Kind = 'codex'; Path = (Join-Path $codex 'hooks.json'); Backup = 'codex/hooks.json' },
+    @{ Kind = 'programs'; Path = (Join-Path $app 'programs.json'); Backup = 'app/programs.json' },
+    @{ Kind = 'runtime'; Path = (Join-Path $app 'data/lazy-restore/runtime.json'); Backup = 'app/data/lazy-restore/runtime.json' }
+)) {
+    $configured = & node $configure $target.Kind $target.Path
+    if ($LASTEXITCODE -ne 0) { throw "Failed to configure $($target.Kind) session recording." }
+    $json = ($configured -join [Environment]::NewLine) + [Environment]::NewLine
+    # Claude settings may already have been backed up by the status-line edit.
+    $backupName = $target.Backup
+    if (Test-Path -LiteralPath (Join-Path $backup $backupName)) { $backupName += '.before-session-hooks' }
+    Install-File $target.Path $backupName ($utf8.GetBytes($json))
 }
 
 $exe = Get-Command herdr-app -CommandType Application -ErrorAction SilentlyContinue

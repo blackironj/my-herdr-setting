@@ -4,7 +4,7 @@ Herdr Desktop settings for Windows and Linux, plus Herdr TUI settings for Linux 
 
 ## Install Herdr Desktop settings
 
-Install [Herdr Desktop](https://herdr.dev/download/) and [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell). Sign in to Codex CLI and Claude Code on the machine running Herdr. Run the commands below from the repository root.
+Install [Herdr Desktop](https://herdr.dev/download/), [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell), and Node.js 20 or later. Make `node` and `pwsh` available to Herdr. Sign in to Codex CLI and Claude Code on the machine running Herdr. Run the commands below from the repository root.
 
 ### Windows
 
@@ -21,6 +21,7 @@ Install PowerShell 7 using the instructions for your Linux distribution. Check t
 ```sh
 command -v herdr-app
 command -v pwsh
+command -v node
 command -v codex
 command -v claude
 sh ./herdr/install.sh
@@ -28,13 +29,25 @@ sh ./herdr/install.sh
 
 If a tool is installed in a user directory such as `~/.local/bin`, add that directory to PATH before starting Herdr. If Herdr is already open with an older PATH, reopen it from a shell where the commands above resolve.
 
-The shell installer checks for PowerShell 7 and runs the shared `Install.ps1`. It accepts the same options. For example, use `sh ./herdr/install.sh -WithoutClaudeHud` to use only the quota collector as Claude Code's status line. The script installs this repository's settings into an existing Herdr Desktop installation.
+The shell installer checks for PowerShell 7 and Node.js, then runs the shared `Install.ps1`. It accepts the same options. For example, use `sh ./herdr/install.sh -WithoutClaudeHud` to use only the quota collector as Claude Code's status line. The script installs this repository's settings into an existing Herdr Desktop installation.
 
 ### Open the layout
 
 The installer copies the layout, keybindings, app settings, and mods. It selects `my-main` if the desktop window is open. Otherwise, open Herdr and select `my-main` in the layout picker.
 
 By default the installer preserves the existing Claude Code status line and runs the quota collector alongside it. Add `-WithoutClaudeHud` to the install command to use only the quota collector. Open a new Claude Code session and send a normal prompt to populate the Claude card.
+
+## Lazy Desktop session recovery
+
+The installer merges SessionStart and SessionEnd hooks into Claude Code settings and Codex hooks, and configures the Desktop's Codex menu launcher with `--no-daemon --enable hooks`. Review the two new Codex lifecycle hooks on the first launch and trust them to enable recording. Hooks remember the exact conversation on each local terminal as `revive.*` labels in herdr-core. Codex records a conversation after its first message.
+
+After a reboot or lost core, `my-main` resumes recorded Claude Code and Codex conversations only in the selected space, one at a time. Selecting another space defers the remaining queue. Running sessions are left in place. A normal agent exit under a surviving shell clears its record. The mod shows recovery progress or a Retry button above the usage cards when needed. Reopening the Desktop while its agents are still running reconnects to them.
+
+Start new Codex sessions through the Desktop menu or use `codex --no-daemon --enable hooks` in its terminal. Shared-daemon sessions and sessions started before installation may have no terminal-specific record. Remote machines are outside this Desktop module's scope. Recovery opens the saved conversation and waits for input.
+
+Recovery uses a pinned [Revive engine](https://github.com/dmazlum/herdr-revive), with provenance and local changes documented under `herdr/app/mods/lazy-restore/vendor/UPSTREAM.md`. Its shell startup auto-resume and upstream dialog are unused. Per-process recovery claims under the Herdr app home's `data/lazy-restore/` prevent duplicate attempts across windows.
+
+Run `node --test herdr/tests/lazy-restore.test.mjs` for session identity, space selection, exit handling, and hook preservation checks. Windows recording and controlled resume have been exercised. Full reboot recovery and the Linux Desktop GUI still require testing on their target systems.
 
 ## Paths and backups
 

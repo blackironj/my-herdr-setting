@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import { test } from "node:test";
+import { acquireSession, claimKey, eligible } from "../app/mods/lazy-restore/restore.mjs";
+import { AGENTS, stateOf } from "../app/mods/lazy-restore/vendor/lib/core.js";
+
+const mod = new URL("../app/mods/lazy-restore/", import.meta.url);
+const entry = (address, session) => ({
+  address, pid: 10, shellSince: "2026-01-02", state: "lost",
+  rec: { agent: "codex", session, auto: true },
+});
+
+test("two terminals cannot claim the same conversation concurrently", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "herdr claims "));
+  try {
+    const path = join(scratch, "conversation.lock");
+    const attempts = await Promise.all([acquireSession(path), acquireSession(path)]);
+    assert.equal(attempts.filter(Boolean).length, 1);
+  } finally {
+    rmSync(scratch, { recursive: true });
+  }
+});
+
+test("sessions in one folder and reused PIDs have distinct recovery claims", () => {
+  const first = entry("t1", "one");
+  assert.notEqual(claimKey(first), claimKey(entry("t2", "two")));
+  assert.notEqual(claimKey(first), claimKey({ ...first, shellSince: "2026-01-03" }));
+  assert.equal(eligible(first), true);
+  assert.equal(eligible({ ...first, state: "running" }), false);
+  assert.equal(eligible({ ...first, state: "interrupted" }), false);
+  assert.equal(eligible({ ...first, unrecorded: true }), false);
+});
+
+test("normal Codex exit settles its record and resumes retain dedicated execution", () => {
+  assert.equal(AGENTS.codex.end("other"), "settle");
+  const args = AGENTS.codex.resume("conversation-one", ["--no-daemon", "--model", "model-one"]);
+  assert.equal(args.filter((value) => value === "--no-daemon").length, 1);
+  assert.deepEqual(args.slice(-3), ["--model", "model-one", "conversation-one"]);
+  assert.equal(stateOf({ shell: 10, since: "old" }, { pid: 10, since: "new" }), "lost");
+});
+
+function coordinator() {
+  let active = "space-one";
+  const state = {
+    spaces: () => [{ active: true, id: active, tabs: [{ id: active }] }],
+    panes: () => [
+      { terminal: "t1", tab: "space-one" }, { terminal: "t2", tab: "space-one" },
+      { terminal: "t3", tab: "space-two" },
+    ],
+    terminals: () => ["t1", "t2", "t3"].map((address) => ({
+      address, pid: 10, labels: { "revive.session": address },
+    })),
+    checking: () => false, window: () => ({ visible: true }), View: class {},
+  };
+  const source = readFileSync(new URL("main.js", mod), "utf8")
+    .replace(/^import .*;\r?\n/gm, "").replace("export default class", "class");
+  const Controller = vm.runInNewContext(source + "\nLazyRestore", state);
+  let task;
+  const cx = { spawn: (run) => { task = run(cx); }, timer: { every() {} }, notify() {} };
+  const controller = new Controller();
+  return { controller, cx, wait: () => task, focus: (id) => { active = id; } };
+}
+
+test("only the selected space restores and changing spaces defers queued sessions", async () => {
+  const { controller, cx, wait, focus } = coordinator();
+  const restored = [];
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [entry("t3", "three"), entry("t1", "one"), entry("t2", "two")] };
+    restored.push(args[1]);
+    focus("space-two");
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  await wait();
+  assert.deepEqual(restored, ["t1"]);
+  controller.scan(cx);
+  await wait();
+  assert.deepEqual(restored, ["t1", "t3"]);
+});
+
+test("running and interrupted agents are skipped while lost sessions restore sequentially", async () => {
+  const { controller, cx, wait } = coordinator();
+  const restored = [];
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [
+      { ...entry("t1", "one"), state: "running" },
+      { ...entry("t2", "two"), state: "interrupted" },
+    ] };
+    restored.push(args[1]);
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  await wait();
+  assert.deepEqual(restored, []);
+  controller.signature = "";
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [entry("t1", "one"), entry("t2", "two")] };
+    restored.push(args[1]);
+    return { status: "restored" };
+  };
+  controller.scan(cx);
+  await wait();
+  assert.deepEqual(restored, ["t1", "t2"]);
+  controller.signature = "";
+  controller.scan(cx);
+  await wait();
+  assert.deepEqual(restored, ["t1", "t2"]);
+});
+
+test("hook configuration preserves existing hooks and is idempotent", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "herdr hook test "));
+  try {
+    const path = join(scratch, "settings.json");
+    const original = { model: "original", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo existing" }] }] } };
+    writeFileSync(path, JSON.stringify(original));
+    const configure = new URL("configure.mjs", mod);
+    const run = () => JSON.parse(execFileSync(process.execPath, [fileURLToPath(configure), "claude", path], { encoding: "utf8" }));
+    const first = run();
+    writeFileSync(path, JSON.stringify(first));
+    const second = run();
+    assert.deepEqual(second, first);
+    assert.equal(second.model, "original");
+    assert.equal(second.hooks.SessionStart.length, 2);
+    assert.equal(second.hooks.SessionStart[0].hooks[0].command, "echo existing");
+    assert.match(second.hooks.SessionStart[1].hooks[0].command, /hook\.ps1/);
+  } finally {
+    rmSync(scratch, { recursive: true });
+  }
+});
