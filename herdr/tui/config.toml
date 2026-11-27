@@ -6,9 +6,15 @@ auto_switch = false
 
 [ui]
 status_indicators = "symbols"
+# Undocumented in 0.9.5; accepts "current" or "all". Keeps the agent panel short.
+agent_panel_scope = "current"
 
 [ui.toast]
 delivery = "herdr"
+
+# One line per agent instead of the default two.
+[ui.sidebar.agents]
+rows = [["state_icon", "tab"]]
 
 # The lazy-restore plugin resumes agent panes when their space is focused.
 [session]

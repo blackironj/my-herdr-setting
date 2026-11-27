@@ -66,6 +66,8 @@ The TUI installer copies `config.toml` to `$HERDR_CONFIG_PATH`, or `${XDG_CONFIG
 
 Automatic agent resume is off. After a server restart, the plugin resumes Claude Code and Codex panes in the focused space, then resumes each other space the first time you focus it. Panes that you started after the restart are left alone.
 
+The agent panel lists only the focused space's agents, one line each. Reload the TUI config with `ctrl+b` then `shift+r` after installing.
+
 Check the plugin with `herdr plugin list` and `herdr plugin log list --plugin my-setting.lazy-restore`. Plugin state lives under `${XDG_STATE_HOME:-~/.local/state}/herdr/plugins/`.
 
 Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods). The mod includes its upstream license and notices.
