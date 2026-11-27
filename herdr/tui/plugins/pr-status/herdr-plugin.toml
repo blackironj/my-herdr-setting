@@ -1,0 +1,13 @@
+id = "my-setting.pr-status"
+name = "PR Status"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Report each space's GitHub pull request status as the $pr sidebar token"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["python3", "pr_status.py"]
+
+[[events]]
+on = "workspace.focused"
+command = ["python3", "pr_status.py"]
