@@ -25,6 +25,7 @@ install_file "$src/config.toml" "$config" config.toml
 for dir in "$src"/plugins/*/; do
   name=$(basename "$dir")
   for file in "$dir"*; do
+    [ -f "$file" ] || continue
     install_file "$file" "$plugins/$name/$(basename "$file")" "plugins/$name/$(basename "$file")"
   done
   herdr plugin link "$plugins/$name" >/dev/null
