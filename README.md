@@ -48,9 +48,9 @@ The installer backs up files it replaces under `backups/my-setting-*` inside the
 
 ## Check the usage cards
 
-1. Open `my-main` and look above Settings for both cards. Each shows the plan and the percentage **used** in the 5-hour and weekly windows.
+1. Open `my-main` and look above Settings for both cards. Each shows the plan and the percentage **used** for the 5-hour and weekly windows reported by the provider. A window omitted by the provider is hidden, and a single window fills the card width.
 2. Wait up to one minute for a Codex refresh. The collector reads account limits from the local Codex App Server.
-3. After a Claude Code response, allow up to 10 seconds for Herdr to read the local snapshot. A missing or expired window shows `No data`.
+3. After a Claude Code response, allow up to 10 seconds for Herdr to read the local snapshot. A reported window whose reset time has passed shows `No data` until a fresh reading arrives.
 4. Each usage bar shows the time until its window resets. The countdown updates with the card every 10 seconds. Amber begins at 75% used and red begins at 90%.
 
 Both refresh paths read usage data without sending a model prompt. If the cards do not load, run `herdr-app status` and check that the running desktop inherited the PATH described above.

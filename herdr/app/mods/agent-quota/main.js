@@ -17,7 +17,6 @@ function resetLabel(reset, now) {
 }
 
 function readWindow(window, label, now) {
-  if (!window) return { label, used: null, resetText: "Reset unavailable" };
   const reset = window.resetsAt ? new Date(window.resetsAt * 1000) : null;
   const expired = reset && reset.getTime() <= now;
   return {
@@ -93,9 +92,10 @@ export default class AgentQuota extends View {
     const t = theme();
     const collapsed = shared("sidebar.collapsed") === true;
     const now = Date.now();
-    const windows = [[300, "5-hour"], [10080, "Weekly"]].map(([minutes, label]) =>
-      readWindow(snapshot?.windows.find((window) => window.minutes === minutes), label, now),
-    );
+    const windows = [[300, "5-hour"], [10080, "Weekly"]].flatMap(([minutes, label]) => {
+      const window = snapshot?.windows.find((window) => window.minutes === minutes);
+      return window ? [readWindow(window, label, now)] : [];
+    });
     const planLabel = plan?.replace(/[_-]/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
       .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
     const status = unavailable ? "Unavailable" : "Waiting for data";
@@ -114,9 +114,9 @@ export default class AgentQuota extends View {
         .when(Boolean(planLabel), (header) => header
           .child(div().min_w(0).truncate().rounded(4).px(5).bg(t.raised)
             .text_size(10.5).text_color(t.muted).child(planLabel))))
-      .when(Boolean(snapshot?.windows.length), (panel) => panel
+      .when(windows.length > 0, (panel) => panel
         .child(h_flex().w_full().gap(12).children(windows.map((window) => usageMetric(window, t)))))
-      .when(!snapshot?.windows.length, (panel) => panel
+      .when(windows.length === 0, (panel) => panel
         .child(div().text_size(11).text_color(t.muted).child(status)));
   }
 
