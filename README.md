@@ -1,8 +1,8 @@
 # my-herdr-setting
 
-Herdr Desktop settings for Windows and Linux. The `my-main` layout uses Better Sidebar and places Codex and Claude subscription usage cards directly above Settings.
+Herdr Desktop settings for Windows and Linux, plus Herdr TUI settings for Linux and macOS. The Desktop `my-main` layout uses Better Sidebar and places Codex and Claude subscription usage cards directly above Settings.
 
-## Install
+## Install Herdr Desktop settings
 
 Install [Herdr Desktop](https://herdr.dev/download/) and [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell). Sign in to Codex CLI and Claude Code on the machine running Herdr. Run the commands below from the repository root.
 
@@ -23,10 +23,12 @@ command -v herdr-app
 command -v pwsh
 command -v codex
 command -v claude
-pwsh -NoProfile -File ./herdr/Install.ps1
+sh ./herdr/install.sh
 ```
 
 If a tool is installed in a user directory such as `~/.local/bin`, add that directory to PATH before starting Herdr. If Herdr is already open with an older PATH, reopen it from a shell where the commands above resolve.
+
+The shell installer checks for PowerShell 7 and runs the shared `Install.ps1`. It accepts the same options. For example, use `sh ./herdr/install.sh -WithoutClaudeHud` to use only the quota collector as Claude Code's status line. The script installs this repository's settings into an existing Herdr Desktop installation.
 
 ### Open the layout
 
@@ -52,7 +54,7 @@ The installer backs up files it replaces under `backups/my-setting-*` inside the
 
 Both refresh paths read usage data without sending a model prompt. If the cards do not load, run `herdr-app status` and check that the running desktop inherited the PATH described above.
 
-## Herdr TUI
+## Install Herdr TUI settings
 
 `herdr/tui/` holds settings for the terminal `herdr` on Linux and macOS. It needs `python3`, plus `git` and an authenticated `gh` for PR status. Install it from the repository root:
 
@@ -60,7 +62,7 @@ Both refresh paths read usage data without sending a model prompt. If the cards 
 ./herdr/tui/install.sh
 ```
 
-The installer copies `config.toml` to `$HERDR_CONFIG_PATH`, or `${XDG_CONFIG_HOME:-~/.config}/herdr/config.toml`, and copies the plugins to `my-setting-plugins/` beside it and links them. Replaced files are backed up under `backups/my-setting-*` in the same directory. If a server is running, the installer reloads its config.
+The TUI installer copies `config.toml` to `$HERDR_CONFIG_PATH`, or `${XDG_CONFIG_HOME:-~/.config}/herdr/config.toml`, and copies the plugins to `${XDG_CONFIG_HOME:-~/.config}/herdr/my-setting-plugins/` and links them. Replaced files are backed up under `${XDG_CONFIG_HOME:-~/.config}/herdr/backups/my-setting-*`. If a server is running, the installer reloads its config.
 
 - **Lazy restore.** Automatic agent resume is off. After a server restart, the plugin resumes Claude Code and Codex panes in the focused space, then resumes each other space the first time you focus it. Panes that you started after the restart are left alone.
 - **PR status.** Each space shows the GitHub pull request for its active tab's branch, such as `Ready #12` or `Checks failed #12`, after `branch` and `git_status`. Every space is checked at server startup; a focused space is rechecked at most once per minute.
