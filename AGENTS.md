@@ -13,5 +13,4 @@
 
 - For installer and collector changes, use isolated configuration roots. Check default paths and overrides on each platform, repeat the install to check idempotence, and verify backup and Claude status-line handling with fixtures. Use paths containing spaces in fixtures.
 - For layout or UI changes, run `herdr-app check <mod-folder>`, then inspect `my-main` in the running desktop. Verify the Settings placement, both providers, and a missing quota window.
-- For hc template changes, verify registration with `hc templates` and check how the configured command resolves on the target platform.
 - Report installer and fixture checks separately from live desktop and signed-in provider verification. Keep the README commands and refresh intervals in sync with the code.

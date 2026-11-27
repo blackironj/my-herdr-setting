@@ -30,21 +30,18 @@ If a tool is installed in a user directory such as `~/.local/bin`, add that dire
 
 ### Open the layout
 
-The installer copies the layout, keybindings, app settings, mods, and hc templates. It selects `my-main` if the desktop window is open. Otherwise, open Herdr and select `my-main` in the layout picker.
+The installer copies the layout, keybindings, app settings, and mods. It selects `my-main` if the desktop window is open. Otherwise, open Herdr and select `my-main` in the layout picker.
 
 By default the installer preserves the existing Claude Code status line and runs the quota collector alongside it. Add `-WithoutClaudeHud` to the install command to use only the quota collector. Open a new Claude Code session and send a normal prompt to populate the Claude card.
-
-The Alice Dive hc templates require that project and its agent definitions. Some template instructions refer to that project's media library.
 
 ## Paths and backups
 
 | Component | Windows default | Linux default | Override |
 | --- | --- | --- | --- |
 | Herdr Desktop | `%USERPROFILE%/.config/herdr-app` | `~/.config/herdr-app` | `HERDR_APP_HOME`, then `$XDG_CONFIG_HOME/herdr-app` |
-| herdr-core | `%APPDATA%/herdr-core` | `~/.config/herdr-core` | `$XDG_CONFIG_HOME/herdr-core` |
 | Claude Code settings | `%USERPROFILE%/.claude/settings.json` | `~/.claude/settings.json` | `$CLAUDE_CONFIG_DIR/settings.json` |
 
-The installer backs up files it replaces under `backups/my-setting-*` inside the Herdr app home. To restore a previous file, copy its counterpart under `app/`, `core/`, or `claude/` from that backup to the corresponding configuration root. Credentials, machine connections, live sessions, and quota snapshots stay local.
+The installer backs up files it replaces under `backups/my-setting-*` inside the Herdr app home. To restore a previous file, copy its counterpart under `app/` or `claude/` from that backup to the corresponding configuration root. Credentials, machine connections, live sessions, and quota snapshots stay local.
 
 ## Check the usage cards
 

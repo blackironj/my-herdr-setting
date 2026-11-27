@@ -6,13 +6,9 @@ $ErrorActionPreference = 'Stop'
 $app = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME }
     elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'herdr-app' }
     else { Join-Path $HOME '.config/herdr-app' }
-$core = if ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'herdr-core' }
-    elseif ($IsWindows) { Join-Path $env:APPDATA 'herdr-core' }
-    else { Join-Path $HOME '.config/herdr-core' }
 $claude = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR }
     else { Join-Path $HOME '.claude' }
 $app = [IO.Path]::GetFullPath($app)
-$core = [IO.Path]::GetFullPath($core)
 $claude = [IO.Path]::GetFullPath($claude)
 $backup = Join-Path $app ('backups/my-setting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffff'))
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -34,13 +30,6 @@ Get-ChildItem -LiteralPath $appSource -File -Recurse | Where-Object {
 } | ForEach-Object {
     $relative = [IO.Path]::GetRelativePath($appSource, $_.FullName)
     Install-File (Join-Path $app $relative) "app/$relative" ([IO.File]::ReadAllBytes($_.FullName))
-}
-
-$coreSource = Join-Path $PSScriptRoot 'core'
-Get-ChildItem -LiteralPath $coreSource -File -Recurse | ForEach-Object {
-    $relative = [IO.Path]::GetRelativePath($coreSource, $_.FullName)
-    $content = [IO.File]::ReadAllText($_.FullName).Replace('{{HERDR_CORE_CONFIG}}', ($core -replace '\\', '/'))
-    Install-File (Join-Path $core $relative) "core/$relative" ($utf8.GetBytes($content))
 }
 
 $settingsPath = Join-Path $claude 'settings.json'
