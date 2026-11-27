@@ -44,7 +44,7 @@
         {
           "type": "block",
           "size": {
-            "px": 142
+            "px": 174
           },
           "content": {
             "mod": "agent-quota"

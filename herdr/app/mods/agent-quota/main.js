@@ -5,20 +5,29 @@ import { appHome, exec, home as userHome, readTextFile, shared, theme } from "he
 const home = appHome();
 const refreshInterval = 60_000;
 
+function resetLabel(reset, now) {
+  if (!reset) return "Reset unavailable";
+  const minutes = Math.ceil((reset.getTime() - now) / 60_000);
+  if (minutes <= 0) return "Awaiting reset update";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const remainder = minutes % 60;
+  const duration = days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${remainder}m` : `${minutes}m`;
+  return `Resets in ${duration}`;
+}
+
 function readWindow(window, label, now) {
-  if (!window) return { label, used: null, detail: `${label}: no data` };
+  if (!window) return { label, used: null, resetText: "Reset unavailable" };
   const reset = window.resetsAt ? new Date(window.resetsAt * 1000) : null;
   const expired = reset && reset.getTime() <= now;
   return {
     label,
     used: expired ? null : Number(window.usedPercent.toFixed(1)),
-    detail: expired
-      ? `${label}: waiting for an update after reset`
-      : reset ? `${label} resets: ${reset.toLocaleString()}` : `${label}: reset time unavailable`,
+    resetText: resetLabel(reset, now),
   };
 }
 
-function usageMetric({ label, used }, t) {
+function usageMetric({ label, used, resetText }, t) {
   const color = used >= 90 ? t.ansi9 : used >= 75 ? t.ansi11 : t.accent;
   return v_flex().flex_1().min_w(0).gap(4)
     .child(h_flex().h(18).items_center().justify_between().gap(4)
@@ -28,7 +37,9 @@ function usageMetric({ label, used }, t) {
         .child(used === null ? "No data" : used + "%")))
     .child(div().w_full().h(4).rounded(2).overflow_hidden().bg(t.border)
       .when(used !== null, (track) => track.child(div()
-        .w(Math.min(100, Math.max(0, used)) + "%").h_full().rounded(2).bg(color))));
+        .w(Math.min(100, Math.max(0, used)) + "%").h_full().rounded(2).bg(color))))
+    .child(div().min_w(0).truncate().text_size(10).text_color(t.muted)
+      .child(resetText));
 }
 
 export default class AgentQuota extends View {
@@ -87,18 +98,11 @@ export default class AgentQuota extends View {
     );
     const planLabel = plan?.replace(/[_-]/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
       .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
-    const title = planLabel ? name + " " + planLabel : name;
     const status = unavailable ? "Unavailable" : "Waiting for data";
-    const detail = snapshot?.windows.length
-      ? [title, ...windows.map(({ used, label, detail }) =>
-          used === null ? detail : `${label}: ${used}% used · ${detail}`),
-        `Updated: ${new Date(snapshot.at).toLocaleString()}`,
-        ...(unavailable ? ["Latest refresh failed"] : [])].join("\n")
-      : `${title} · ${status}`;
 
     const icon = image(`icons/${name.toLowerCase()}.svg`).w(15).h(15).flex_none();
     const card = v_flex().id(name).flex_1().min_h(0).w_full().rounded(7)
-      .bg(t.surface).tooltip(detail);
+      .bg(t.surface);
     if (collapsed) {
       return card.items_center().justify_center().child(icon);
     }
