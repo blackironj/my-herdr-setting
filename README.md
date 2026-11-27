@@ -56,17 +56,16 @@ Both refresh paths read usage data without sending a model prompt. If the cards 
 
 ## Install Herdr TUI settings
 
-`herdr/tui/` holds settings for the terminal `herdr` on Linux and macOS. It needs `python3`, plus `git` and an authenticated `gh` for PR status. Install it from the repository root:
+`herdr/tui/` holds settings for the terminal `herdr` on Linux and macOS. It needs `python3`. Install it from the repository root:
 
 ```sh
 ./herdr/tui/install.sh
 ```
 
-The TUI installer copies `config.toml` to `$HERDR_CONFIG_PATH`, or `${XDG_CONFIG_HOME:-~/.config}/herdr/config.toml`, and copies the plugins to `${XDG_CONFIG_HOME:-~/.config}/herdr/my-setting-plugins/` and links them. Replaced files are backed up under `${XDG_CONFIG_HOME:-~/.config}/herdr/backups/my-setting-*`. If a server is running, the installer reloads its config.
+The TUI installer copies `config.toml` to `$HERDR_CONFIG_PATH`, or `${XDG_CONFIG_HOME:-~/.config}/herdr/config.toml`, and copies the lazy-restore plugin to `${XDG_CONFIG_HOME:-~/.config}/herdr/my-setting-plugins/` and links it. Replaced files are backed up under `${XDG_CONFIG_HOME:-~/.config}/herdr/backups/my-setting-*`. If a server is running, the installer reloads its config.
 
-- **Lazy restore.** Automatic agent resume is off. After a server restart, the plugin resumes Claude Code and Codex panes in the focused space, then resumes each other space the first time you focus it. Panes that you started after the restart are left alone.
-- **PR status.** Each space shows the GitHub pull request for its active tab's branch, such as `Ready #12` or `Checks failed #12`, after `branch` and `git_status`. Every space is checked at server startup; a focused space is rechecked at most once per minute.
+Automatic agent resume is off. After a server restart, the plugin resumes Claude Code and Codex panes in the focused space, then resumes each other space the first time you focus it. Panes that you started after the restart are left alone.
 
-Check the plugins with `herdr plugin list` and `herdr plugin log list --plugin my-setting.lazy-restore`. Plugin state lives under `${XDG_STATE_HOME:-~/.local/state}/herdr/plugins/`.
+Check the plugin with `herdr plugin list` and `herdr plugin log list --plugin my-setting.lazy-restore`. Plugin state lives under `${XDG_STATE_HOME:-~/.local/state}/herdr/plugins/`.
 
 Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods). The mod includes its upstream license and notices.

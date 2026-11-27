@@ -8,7 +8,7 @@
 - Fetch Codex quota through `account/rateLimits/read` and collect Claude quota from its official status-line payload. Distinguish missing or expired windows from 0% used.
 - Keep the shared installer and collectors compatible with PowerShell 7 on Windows and Linux. Respect the configuration roots in README.md. Preserve the existing Claude status line unless the installer receives `-WithoutClaudeHud`.
 - `herdr/install.sh` is the Linux Desktop entry point. Keep its dependency check and argument forwarding aligned with `herdr/Install.ps1`. The collectors also require `pwsh` on the Desktop process PATH.
-- `herdr/tui/` targets the terminal `herdr` on Linux and macOS only. Its installer is `install.sh`, and its plugins are Python. Test them against a Herdr server started with a short `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, with the `HERDR_*` pane variables unset so commands cannot reach the live server.
+- `herdr/tui/` targets the terminal `herdr` on Linux and macOS only. Its installer is `install.sh`, and its plugin is Python. Test them against a Herdr server started with a short `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, with the `HERDR_*` pane variables unset so commands cannot reach the live server.
 - Keep generated mod typings, authentication files, session state, quota snapshots, and backups out of Git. Preserve bundled licenses when updating Better Sidebar.
 
 ## Verification
