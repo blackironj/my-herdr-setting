@@ -128,7 +128,38 @@ test("hook configuration preserves existing hooks and is idempotent", () => {
     assert.equal(second.hooks.SessionStart.length, 2);
     assert.equal(second.hooks.SessionStart[0].hooks[0].command, "echo existing");
     assert.match(second.hooks.SessionStart[1].hooks[0].command, /hook\.ps1/);
+
+    const agyHooksPath = join(scratch, "hooks.json");
+    writeFileSync(agyHooksPath, JSON.stringify({
+      "user-hook": { Stop: [{ type: "command", command: "echo user" }] },
+    }));
+    const runAgy = () => JSON.parse(execFileSync(process.execPath, [fileURLToPath(configure), "agy", agyHooksPath], { encoding: "utf8" }));
+    const agyFirst = runAgy();
+    writeFileSync(agyHooksPath, JSON.stringify(agyFirst));
+    const agySecond = runAgy();
+    assert.deepEqual(agySecond, agyFirst);
+    assert.equal(agySecond["user-hook"].Stop[0].command, "echo user");
+    assert.match(agySecond.revive.SessionStart[0].command, /hook\.ps1.*-Agent agy/);
+    assert.match(agySecond.revive.Stop[0].command, /hook\.ps1.*-Agent agy/);
   } finally {
     rmSync(scratch, { recursive: true });
   }
+});
+
+test("Antigravity CLI sessions are eligible for lazy restore and resume by conversation ID", async () => {
+  const agyEntry = { ...entry("t1", "conv-agy-1"), rec: { agent: "agy", session: "conv-agy-1", auto: true } };
+  assert.equal(eligible(agyEntry), true);
+  assert.deepEqual(AGENTS.agy.resume("conv-agy-1", ["--model", "gemini-4-neon"]), [
+    "agy", "--model", "gemini-4-neon", "--conversation", "conv-agy-1",
+  ]);
+  const { controller, cx, wait } = coordinator();
+  const restored = [];
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [agyEntry] };
+    restored.push([...args]);
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  await wait();
+  assert.deepEqual(restored, [["restore", "t1", "conv-agy-1"]]);
 });

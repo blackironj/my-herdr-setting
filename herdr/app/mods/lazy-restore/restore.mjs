@@ -34,7 +34,7 @@ async function entries() {
 
 export function eligible(entry) {
   return entry?.state === "lost" && !entry.unrecorded && entry.rec?.auto
-    && ["claude", "codex"].includes(entry.rec.agent);
+    && ["claude", "codex", "agy"].includes(entry.rec.agent);
 }
 
 export function claimKey(entry) {

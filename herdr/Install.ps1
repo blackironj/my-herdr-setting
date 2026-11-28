@@ -10,9 +10,12 @@ $claude = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR }
     else { Join-Path $HOME '.claude' }
 $antigravity = if ($env:ANTIGRAVITY_CONFIG_DIR) { $env:ANTIGRAVITY_CONFIG_DIR }
     else { Join-Path $HOME '.gemini/antigravity-cli' }
+$antigravityHooks = if ($env:ANTIGRAVITY_HOOKS_DIR) { $env:ANTIGRAVITY_HOOKS_DIR }
+    else { Join-Path $HOME '.gemini/config' }
 $app = [IO.Path]::GetFullPath($app)
 $claude = [IO.Path]::GetFullPath($claude)
 $antigravity = [IO.Path]::GetFullPath($antigravity)
+$antigravityHooks = [IO.Path]::GetFullPath($antigravityHooks)
 $backup = Join-Path $app ('backups/my-setting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffff'))
 $utf8 = [Text.UTF8Encoding]::new($false)
 $null = Get-Command node -CommandType Application -ErrorAction Stop
@@ -94,6 +97,19 @@ if ($previousAgy) {
     $agyCommand += ' -ForwardCommandBase64 ' + [Convert]::ToBase64String($utf8.GetBytes($previousAgy))
 }
 $agyChanged = $false
+$recommendedAgyDefaults = [ordered]@{
+    '$schema'             = 'https://antigravity.google/schemas/v1/settings.json'
+    agentMode             = 'auto'
+    enableTerminalSandbox = $true
+    effort                = 'medium'
+    useG1Credits          = $true
+}
+foreach ($entry in $recommendedAgyDefaults.GetEnumerator()) {
+    if (-not $antigravitySettings.Contains($entry.Key)) {
+        $antigravitySettings[$entry.Key] = $entry.Value
+        $agyChanged = $true
+    }
+}
 if (-not ($antigravitySettings.statusLine -is [Collections.IDictionary])) {
     $antigravitySettings.statusLine = [ordered]@{ type = 'command' }
     $agyChanged = $true
@@ -124,6 +140,7 @@ $codex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex
 foreach ($target in @(
     @{ Kind = 'claude'; Path = $settingsPath; Backup = 'claude/settings.json' },
     @{ Kind = 'codex'; Path = (Join-Path $codex 'hooks.json'); Backup = 'codex/hooks.json' },
+    @{ Kind = 'agy'; Path = (Join-Path $antigravityHooks 'hooks.json'); Backup = 'antigravity/hooks.json' },
     @{ Kind = 'programs'; Path = (Join-Path $app 'programs.json'); Backup = 'app/programs.json' },
     @{ Kind = 'runtime'; Path = (Join-Path $app 'data/lazy-restore/runtime.json'); Backup = 'app/data/lazy-restore/runtime.json' }
 )) {

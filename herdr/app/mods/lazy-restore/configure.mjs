@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withHooks } from "./vendor/revive.mjs";
+import { withAgyHooks, withHooks } from "./vendor/revive.mjs";
 
 const [kind, path] = process.argv.slice(2);
 let document = {};
@@ -52,7 +52,18 @@ if (kind === "runtime") {
       }
     }
   }
+} else if (kind === "agy") {
+  const hookScript = join(dirname(fileURLToPath(import.meta.url)), "hook.ps1").replaceAll("\\", "/");
+  const node = realpathSync.native(process.execPath).replaceAll("\\", "/");
+  const policy = process.platform === "win32" ? "-ExecutionPolicy Bypass " : "";
+  const command = `pwsh -NoProfile -NonInteractive ${policy}-File "${hookScript}" -Agent agy -Node "${node}"`;
+  document = withAgyHooks(document);
+  for (const event of ["SessionStart", "Stop"]) {
+    for (const hook of document.revive?.[event] ?? []) {
+      hook.command = command;
+    }
+  }
 } else {
-  throw new Error("Expected runtime, programs, claude or codex configuration.");
+  throw new Error("Expected runtime, programs, claude, codex or agy configuration.");
 }
 console.log(JSON.stringify(document, null, 2));

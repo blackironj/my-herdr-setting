@@ -44,7 +44,7 @@ export default class LazyRestore extends View {
             continue;
           }
           if (entry.state !== "lost" || !entry.rec.auto || entry.unrecorded
-            || !["claude", "codex"].includes(entry.rec.agent)) continue;
+            || !["claude", "codex", "agy"].includes(entry.rec.agent)) continue;
           const key = JSON.stringify([entry.address, entry.pid, entry.shellSince, entry.rec.session]);
           if (this.attempted.has(key)) continue;
           this.attempted.add(key);

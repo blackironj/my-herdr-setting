@@ -1,4 +1,4 @@
-param([string]$ForwardCommandBase64)
+﻿param([string]$ForwardCommandBase64)
 
 $ErrorActionPreference = 'Stop'
 
@@ -131,6 +131,20 @@ function Format-StatusLine($Data) {
         }
     }
 
+    if (-not $compact) {
+        $modeParts = [System.Collections.Generic.List[string]]::new()
+        if ($Data.cycle_mode) {
+            $modeParts.Add("${dim}$([string]$Data.cycle_mode)${reset}")
+        }
+        if ($Data.sandbox -and $Data.sandbox.enabled -eq $true) {
+            $modeParts.Add("${cyan}sandbox${reset}")
+        }
+        if ($modeParts.Count -gt 0) {
+            $dot = [char]0x00B7
+            $parts.Add(($modeParts -join " ${dim}${dot}${reset} "))
+        }
+    }
+
     $ctx = $Data.context_window
     $usedPct = $null
     if ($ctx -and $null -ne $ctx.used_percentage) {
@@ -169,6 +183,10 @@ function Format-StatusLine($Data) {
         }
     } else {
         $parts.Add("${dim}ctx --${reset}")
+    }
+
+    if (-not $compact -and $Data.vcs -and $Data.vcs.branch) {
+        $parts.Add("${dim}$([string]$Data.vcs.branch)${reset}")
     }
 
     if ($parts.Count -eq 0) { return '' }

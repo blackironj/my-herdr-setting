@@ -55,6 +55,9 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
         display_name: "Gemini 4 Neon (High)",
         effort: "high",
       },
+      cycle_mode: "auto",
+      sandbox: { enabled: true },
+      vcs: { type: "git", branch: "main" },
       context_window: {
         total_input_tokens: 88244,
         total_output_tokens: 61074,
@@ -82,7 +85,7 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
     assert.match(stdout, /\x1b\[32m/);
     assert.equal(
       stripAnsi(stdout).trim(),
-      "Gemini 4 Neon | effort high | ctx [█░░░░░░░░░] 14.2% (149k/1M)",
+      "Gemini 4 Neon | effort high | auto · sandbox | ctx [█░░░░░░░░░] 14.2% (149k/1M) | main",
     );
     const snapshot = JSON.parse(readFileSync(cachePath, "utf8"));
     assert.equal(snapshot.plan, "Google AI Pro");
@@ -202,7 +205,9 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     const claudeDir = join(scratch, "claude config dir");
     const codexDir = join(scratch, "codex home dir");
     const agyDir = join(scratch, "antigravity config dir");
+    const agyHooksDir = join(scratch, "antigravity hooks dir");
     mkdirSync(agyDir, { recursive: true });
+    mkdirSync(agyHooksDir, { recursive: true });
 
     const customHelper = join(scratch, "custom helper.mjs");
     writeFileSync(
@@ -215,10 +220,21 @@ test("installer configures Antigravity statusLine, preserves existing command, a
       agySettingsPath,
       JSON.stringify({
         theme: "dark",
+        effort: "high",
+        useG1Credits: false,
         statusLine: {
           type: "command",
           command: originalCommand,
           enabled: true,
+        },
+      }, null, 2),
+    );
+    const agyHooksPath = join(agyHooksDir, "hooks.json");
+    writeFileSync(
+      agyHooksPath,
+      JSON.stringify({
+        "custom-lint": {
+          PostToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "echo lint" }] }],
         },
       }, null, 2),
     );
@@ -229,6 +245,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
       CLAUDE_CONFIG_DIR: claudeDir,
       CODEX_HOME: codexDir,
       ANTIGRAVITY_CONFIG_DIR: agyDir,
+      ANTIGRAVITY_HOOKS_DIR: agyHooksDir,
     };
 
     // First install: wraps existing custom statusLine and backs up original settings.
@@ -249,19 +266,35 @@ test("installer configures Antigravity statusLine, preserves existing command, a
 
     const installedAgy = JSON.parse(readFileSync(agySettingsPath, "utf8"));
     assert.equal(installedAgy.theme, "dark");
+    // Recommended defaults are filled in without overriding explicit user choices.
+    assert.equal(installedAgy.$schema, "https://antigravity.google/schemas/v1/settings.json");
+    assert.equal(installedAgy.agentMode, "auto");
+    assert.equal(installedAgy.enableTerminalSandbox, true);
+    assert.equal(installedAgy.effort, "high");
+    assert.equal(installedAgy.useG1Credits, false);
     assert.equal(installedAgy.statusLine.type, "command");
     assert.equal(installedAgy.statusLine.enabled, true);
     assert.equal(installedAgy.statusLine.stack_with_default, undefined);
     assert.match(installedAgy.statusLine.command, /antigravity-statusline\.ps1/);
     assert.match(installedAgy.statusLine.command, /-ForwardCommandBase64 /);
 
-    // Backup must hold the original Antigravity settings.
+    // Antigravity hooks.json preserves existing hook groups and adds revive SessionStart + Stop.
+    const installedHooks = JSON.parse(readFileSync(agyHooksPath, "utf8"));
+    assert.equal(installedHooks["custom-lint"].PostToolUse[0].matcher, "run_command");
+    assert.match(installedHooks.revive.SessionStart[0].command, /hook\.ps1.*-Agent agy/);
+    assert.match(installedHooks.revive.Stop[0].command, /hook\.ps1.*-Agent agy/);
+
+    // Backup must hold the original Antigravity settings and hooks.
     const backupDirs = readdirSync(join(appHome, "backups"));
     assert.equal(backupDirs.length, 1);
     const backedUpAgy = JSON.parse(
       readFileSync(join(appHome, "backups", backupDirs[0], "antigravity/settings.json"), "utf8"),
     );
     assert.equal(backedUpAgy.statusLine.command, originalCommand);
+    const backedUpHooks = JSON.parse(
+      readFileSync(join(appHome, "backups", backupDirs[0], "antigravity/hooks.json"), "utf8"),
+    );
+    assert.equal(backedUpHooks.revive, undefined);
 
     // Executing the installed command through the platform shell must collect quota AND forward stdout.
     const forwardedStdout = runShellCommand(
@@ -301,6 +334,10 @@ test("installer configures Antigravity statusLine, preserves existing command, a
       encoding: "utf8",
     });
     const freshAgy = JSON.parse(readFileSync(join(freshAgyDir, "settings.json"), "utf8"));
+    assert.equal(freshAgy.agentMode, "auto");
+    assert.equal(freshAgy.enableTerminalSandbox, true);
+    assert.equal(freshAgy.effort, "medium");
+    assert.equal(freshAgy.useG1Credits, true);
     assert.equal(freshAgy.statusLine.enabled, true);
     assert.equal(freshAgy.statusLine.stack_with_default, true);
     assert.doesNotMatch(freshAgy.statusLine.command, /-ForwardCommandBase64/);
