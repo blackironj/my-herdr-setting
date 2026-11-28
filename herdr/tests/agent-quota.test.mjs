@@ -21,8 +21,14 @@ const modDir = fileURLToPath(new URL("../app/mods/agent-quota/", import.meta.url
 const installScript = fileURLToPath(new URL("../Install.ps1", import.meta.url));
 const collectorSource = join(modDir, "antigravity-statusline.ps1");
 
-function runShellCommand(command, input) {
+function runShellCommand(command, input, { escaped = false } = {}) {
   if (process.platform === "win32") {
+    if (escaped) {
+      return execFileSync(process.env.ComSpec || "cmd.exe", ["/c", command], {
+        input,
+        encoding: "utf8",
+      });
+    }
     return execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
       input,
       encoding: "utf8",
@@ -296,17 +302,18 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     );
     assert.equal(backedUpHooks.revive, undefined);
 
-    // Executing the installed command through the platform shell must collect quota AND forward stdout.
-    const forwardedStdout = runShellCommand(
-      installedAgy.statusLine.command,
-      JSON.stringify({
-        plan_tier: "Google AI Pro",
-        quota: {
-          "gemini-5h": { remaining_fraction: 0.75, reset_time: "2026-10-15T12:00:00Z" },
-        },
-      }),
+    // Executing the installed command through both cmd /c modes must collect quota AND forward stdout.
+    const statusPayload = JSON.stringify({
+      plan_tier: "Google AI Pro",
+      quota: {
+        "gemini-5h": { remaining_fraction: 0.75, reset_time: "2026-10-15T12:00:00Z" },
+      },
+    });
+    assert.equal(runShellCommand(installedAgy.statusLine.command, statusPayload), "custom:Google AI Pro");
+    assert.equal(
+      runShellCommand(installedAgy.statusLine.command, statusPayload, { escaped: true }),
+      "custom:Google AI Pro",
     );
-    assert.equal(forwardedStdout, "custom:Google AI Pro");
     const collected = JSON.parse(readFileSync(join(appHome, "data/agent-quota/antigravity.json"), "utf8"));
     assert.equal(collected.plan, "Google AI Pro");
     assert.equal(collected.windows[0].usedPercent, 25);
@@ -341,6 +348,16 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     assert.equal(freshAgy.statusLine.enabled, true);
     assert.equal(freshAgy.statusLine.stack_with_default, true);
     assert.doesNotMatch(freshAgy.statusLine.command, /-ForwardCommandBase64/);
+    const renderedOut = runShellCommand(
+      freshAgy.statusLine.command,
+      JSON.stringify({
+        model: { display_name: "Gemini 4 Neon (High)", effort: "high" },
+        context_window: { used_percentage: 20, context_window_size: 1048576 },
+        quota: { "gemini-5h": { remaining_fraction: 0.8, reset_in_seconds: 3600 } },
+      }),
+      { escaped: true },
+    );
+    assert.equal(stripAnsi(renderedOut).trim(), "Gemini 4 Neon | effort high | ctx [██░░░░░░░░] 20.0% (210k/1M)");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

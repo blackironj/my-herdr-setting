@@ -55,8 +55,9 @@ if (kind === "runtime") {
 } else if (kind === "agy") {
   const hookScript = join(dirname(fileURLToPath(import.meta.url)), "hook.ps1").replaceAll("\\", "/");
   const node = realpathSync.native(process.execPath).replaceAll("\\", "/");
-  const policy = process.platform === "win32" ? "-ExecutionPolicy Bypass " : "";
-  const command = `pwsh -NoProfile -NonInteractive ${policy}-File "${hookScript}" -Agent agy -Node "${node}"`;
+  const command = process.platform === "win32"
+    ? `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command . '${hookScript.replaceAll("'", "''")}' -Agent agy -Node '${node.replaceAll("'", "''")}'`
+    : `pwsh -NoProfile -NonInteractive -File '${hookScript.replaceAll("'", "'\"'\"'")}' -Agent agy -Node '${node.replaceAll("'", "'\"'\"'")}'`;
   document = withAgyHooks(document);
   for (const event of ["SessionStart", "Stop"]) {
     for (const hook of document.revive?.[event] ?? []) {

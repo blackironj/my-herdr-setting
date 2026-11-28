@@ -83,15 +83,12 @@ if ($agyExisting -and $agyExisting -match 'antigravity-statusline\.ps1') {
     $previousAgy = $agyExisting
 }
 $agyCollector = (Join-Path $app 'mods/agent-quota/antigravity-statusline.ps1') -replace '\\', '/'
-$agyQuoted = if ($IsWindows) {
-    '"' + $agyCollector.Replace('"', '\"') + '"'
-} else {
-    "'" + $agyCollector.Replace("'", "'" + [char]34 + "'" + [char]34 + "'") + "'"
-}
 $agyCommand = if ($IsWindows) {
-    "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $agyQuoted"
+    $psPath = "'" + $agyCollector.Replace("'", "''") + "'"
+    "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command . $psPath"
 } else {
-    "pwsh -NoProfile -NonInteractive -File $agyQuoted"
+    $shPath = "'" + $agyCollector.Replace("'", "'" + [char]34 + "'" + [char]34 + "'") + "'"
+    "pwsh -NoProfile -NonInteractive -File $shPath"
 }
 if ($previousAgy) {
     $agyCommand += ' -ForwardCommandBase64 ' + [Convert]::ToBase64String($utf8.GetBytes($previousAgy))
