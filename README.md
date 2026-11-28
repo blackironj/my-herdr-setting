@@ -1,10 +1,10 @@
 # my-herdr-setting
 
-Herdr Desktop settings for Windows and Linux, plus Herdr TUI settings for Linux and macOS. The Desktop `my-main` layout uses Better Sidebar and places Codex and Claude subscription usage cards directly above Settings.
+Herdr Desktop settings for Windows and Linux, plus Herdr TUI settings for Linux and macOS. The Desktop `my-main` layout uses Better Sidebar and places Codex, Claude, and Antigravity subscription usage cards directly above Settings.
 
 ## Install Herdr Desktop settings
 
-Install [Herdr Desktop](https://herdr.dev/download/), [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell), and Node.js 20 or later. Make `node` and `pwsh` available to Herdr. Sign in to Codex CLI and Claude Code on the machine running Herdr. Run the commands below from the repository root.
+Install [Herdr Desktop](https://herdr.dev/download/), [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell), and Node.js 20 or later. Make `node` and `pwsh` available to Herdr. Sign in to Codex CLI, Claude Code, and Antigravity CLI on the machine running Herdr. Run the commands below from the repository root.
 
 ### Windows
 
@@ -24,6 +24,7 @@ command -v pwsh
 command -v node
 command -v codex
 command -v claude
+command -v agy
 sh ./herdr/install.sh
 ```
 
@@ -35,7 +36,7 @@ The shell installer checks for PowerShell 7 and Node.js, then runs the shared `I
 
 The installer copies the layout, keybindings, app settings, and mods. It selects `my-main` if the desktop window is open. Otherwise, open Herdr and select `my-main` in the layout picker.
 
-By default the installer preserves the existing Claude Code status line and runs the quota collector alongside it. Add `-WithoutClaudeHud` to the install command to use only the quota collector. Open a new Claude Code session and send a normal prompt to populate the Claude card.
+By default the installer preserves the existing Claude Code status line and runs the quota collector alongside it. Add `-WithoutClaudeHud` to the install command to use only the quota collector. For Antigravity CLI, the installer enables `statusLine` collection while keeping the built-in status line (`stack_with_default: true`) and rendering active model, reasoning effort, and context window usage directly below it (or wrapping an existing custom status line command if one is already configured). Open a new Claude Code or Antigravity CLI session and send a normal prompt to populate its usage card.
 
 ## Lazy Desktop session recovery
 
@@ -55,17 +56,18 @@ Run `node --test herdr/tests/lazy-restore.test.mjs` for session identity, space 
 | --- | --- | --- | --- |
 | Herdr Desktop | `%USERPROFILE%/.config/herdr-app` | `~/.config/herdr-app` | `HERDR_APP_HOME`, then `$XDG_CONFIG_HOME/herdr-app` |
 | Claude Code settings | `%USERPROFILE%/.claude/settings.json` | `~/.claude/settings.json` | `$CLAUDE_CONFIG_DIR/settings.json` |
+| Antigravity CLI settings | `%USERPROFILE%/.gemini/antigravity-cli/settings.json` | `~/.gemini/antigravity-cli/settings.json` | `$ANTIGRAVITY_CONFIG_DIR/settings.json` |
 
-The installer backs up files it replaces under `backups/my-setting-*` inside the Herdr app home. To restore a previous file, copy its counterpart under `app/` or `claude/` from that backup to the corresponding configuration root. Credentials, machine connections, live sessions, and quota snapshots stay local.
+The installer backs up files it replaces under `backups/my-setting-*` inside the Herdr app home. To restore a previous file, copy its counterpart under `app/`, `claude/`, or `antigravity/` from that backup to the corresponding configuration root. Credentials, machine connections, live sessions, and quota snapshots stay local.
 
 ## Check the usage cards
 
-1. Open `my-main` and look above Settings for both cards. Each shows the plan and the percentage **used** for the 5-hour and weekly windows reported by the provider. A window omitted by the provider is hidden, and a single window fills the card width.
+1. Open `my-main` and look above Settings for the Codex, Claude, and Antigravity cards. Each shows the plan and the percentage **used** for the 5-hour and weekly windows reported by the provider. A window omitted by the provider is hidden, and a single window fills the card width.
 2. Wait up to one minute for a Codex refresh. The collector reads account limits from the local Codex App Server.
-3. After a Claude Code response, allow up to 10 seconds for Herdr to read the local snapshot. A reported window whose reset time has passed shows `No data` until a fresh reading arrives.
+3. After a Claude Code or Antigravity CLI response, allow up to 10 seconds for Herdr to read the local snapshot. A reported window whose reset time has passed shows `No data` until a fresh reading arrives.
 4. Each usage bar shows the time until its window resets. The countdown updates with the card every 10 seconds. Amber begins at 75% used and red begins at 90%.
 
-Both refresh paths read usage data without sending a model prompt. If the cards do not load, run `herdr-app status` and check that the running desktop inherited the PATH described above.
+All three refresh paths read usage data without sending a model prompt. If the cards do not load, run `herdr-app status` and check that the running desktop inherited the PATH described above.
 
 ## Install Herdr TUI settings
 

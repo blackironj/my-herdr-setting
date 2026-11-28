@@ -8,8 +8,11 @@ $app = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME }
     else { Join-Path $HOME '.config/herdr-app' }
 $claude = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR }
     else { Join-Path $HOME '.claude' }
+$antigravity = if ($env:ANTIGRAVITY_CONFIG_DIR) { $env:ANTIGRAVITY_CONFIG_DIR }
+    else { Join-Path $HOME '.gemini/antigravity-cli' }
 $app = [IO.Path]::GetFullPath($app)
 $claude = [IO.Path]::GetFullPath($claude)
+$antigravity = [IO.Path]::GetFullPath($antigravity)
 $backup = Join-Path $app ('backups/my-setting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffff'))
 $utf8 = [Text.UTF8Encoding]::new($false)
 $null = Get-Command node -CommandType Application -ErrorAction Stop
@@ -59,6 +62,61 @@ if ($settings.statusLine.command -cne $command) {
     $settings.statusLine.command = $command
     $json = ($settings | ConvertTo-Json -Depth 100) + [Environment]::NewLine
     Install-File $settingsPath 'claude/settings.json' ($utf8.GetBytes($json))
+}
+
+$antigravitySettingsPath = Join-Path $antigravity 'settings.json'
+$antigravitySettings = if (Test-Path -LiteralPath $antigravitySettingsPath) {
+    Get-Content -Raw -LiteralPath $antigravitySettingsPath | ConvertFrom-Json -AsHashtable
+} else { [ordered]@{} }
+$agyExisting = if ($antigravitySettings.statusLine -is [Collections.IDictionary]) {
+    [string]$antigravitySettings.statusLine.command
+} else { $null }
+$previousAgy = $null
+if ($agyExisting -and $agyExisting -match 'antigravity-statusline\.ps1') {
+    if ($agyExisting -match '-ForwardCommandBase64\s+([A-Za-z0-9+/=]+)') {
+        $previousAgy = $utf8.GetString([Convert]::FromBase64String($Matches[1]))
+    }
+} elseif ($agyExisting -and $antigravitySettings.statusLine.enabled -ne $false) {
+    $previousAgy = $agyExisting
+}
+$agyCollector = (Join-Path $app 'mods/agent-quota/antigravity-statusline.ps1') -replace '\\', '/'
+$agyQuoted = if ($IsWindows) {
+    '"' + $agyCollector.Replace('"', '\"') + '"'
+} else {
+    "'" + $agyCollector.Replace("'", "'" + [char]34 + "'" + [char]34 + "'") + "'"
+}
+$agyCommand = if ($IsWindows) {
+    "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $agyQuoted"
+} else {
+    "pwsh -NoProfile -NonInteractive -File $agyQuoted"
+}
+if ($previousAgy) {
+    $agyCommand += ' -ForwardCommandBase64 ' + [Convert]::ToBase64String($utf8.GetBytes($previousAgy))
+}
+$agyChanged = $false
+if (-not ($antigravitySettings.statusLine -is [Collections.IDictionary])) {
+    $antigravitySettings.statusLine = [ordered]@{ type = 'command' }
+    $agyChanged = $true
+}
+if ($antigravitySettings.statusLine.type -cne 'command') {
+    $antigravitySettings.statusLine.type = 'command'
+    $agyChanged = $true
+}
+if ($antigravitySettings.statusLine.enabled -ne $true) {
+    $antigravitySettings.statusLine.enabled = $true
+    $agyChanged = $true
+}
+if (-not $previousAgy -and $antigravitySettings.statusLine.stack_with_default -ne $true) {
+    $antigravitySettings.statusLine.stack_with_default = $true
+    $agyChanged = $true
+}
+if ($antigravitySettings.statusLine.command -cne $agyCommand) {
+    $antigravitySettings.statusLine.command = $agyCommand
+    $agyChanged = $true
+}
+if ($agyChanged) {
+    $json = ($antigravitySettings | ConvertTo-Json -Depth 100) + [Environment]::NewLine
+    Install-File $antigravitySettingsPath 'antigravity/settings.json' ($utf8.GetBytes($json))
 }
 
 $configure = Join-Path $app 'mods/lazy-restore/configure.mjs'

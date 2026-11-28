@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, exec, home as userHome, readTextFile, shared, theme } from "herdr";
+import { appHome, checking, exec, home as userHome, readTextFile, shared, theme } from "herdr";
 
 const home = appHome();
 const refreshInterval = 60_000;
@@ -21,7 +21,7 @@ function readWindow(window, label, now) {
   const expired = reset && reset.getTime() <= now;
   return {
     label,
-    used: expired ? null : Number(window.usedPercent.toFixed(1)),
+    used: expired || typeof window.usedPercent !== "number" ? null : Number(window.usedPercent.toFixed(1)),
     resetText: resetLabel(reset, now),
   };
 }
@@ -45,13 +45,18 @@ export default class AgentQuota extends View {
   init(_props, cx) {
     this.codex = null;
     this.claude = null;
+    this.antigravity = null;
     this.codexUnavailable = false;
     this.claudePlan = null;
-    if (typeof home !== "string") return;
+    if (typeof home !== "string" || checking()) return;
     this.refreshCodex(cx);
     this.refreshClaude(cx);
+    this.refreshAntigravity(cx);
     cx.timer.every(refreshInterval, (cx) => this.refreshCodex(cx));
-    cx.timer.every(10_000, (cx) => this.refreshClaude(cx));
+    cx.timer.every(10_000, (cx) => {
+      this.refreshClaude(cx);
+      this.refreshAntigravity(cx);
+    });
   }
 
   refreshCodex(cx) {
@@ -88,19 +93,32 @@ export default class AgentQuota extends View {
     });
   }
 
-  row(name, plan, snapshot, unavailable = false) {
+  refreshAntigravity(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const raw = await readTextFile(`${home}/data/agent-quota/antigravity.json`);
+        this.antigravity = raw ? JSON.parse(raw) : null;
+      } catch {
+        this.antigravity = null;
+      }
+      cx.notify();
+    });
+  }
+
+  row(name, plan, snapshot, unavailable = false, iconPath = `icons/${name.toLowerCase()}.svg`) {
     const t = theme();
     const collapsed = shared("sidebar.collapsed") === true;
     const now = Date.now();
+    const list = Array.isArray(snapshot?.windows) ? snapshot.windows : [];
     const windows = [[300, "5-hour"], [10080, "Weekly"]].flatMap(([minutes, label]) => {
-      const window = snapshot?.windows.find((window) => window.minutes === minutes);
+      const window = list.find((window) => window.minutes === minutes);
       return window ? [readWindow(window, label, now)] : [];
     });
     const planLabel = plan?.replace(/[_-]/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
       .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
     const status = unavailable ? "Unavailable" : "Waiting for data";
 
-    const icon = image(`icons/${name.toLowerCase()}.svg`).w(15).h(15).flex_none();
+    const icon = image(iconPath).w(15).h(15).flex_none();
     const card = v_flex().id(name).flex_1().min_h(0).w_full().rounded(7)
       .bg(t.surface);
     if (collapsed) {
@@ -125,6 +143,8 @@ export default class AgentQuota extends View {
     return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border)
       .px(8).py(6).gap(6)
       .child(this.row("Codex", this.codex?.plan, this.codex, this.codexUnavailable))
-      .child(this.row("Claude", this.claudePlan, this.claude));
+      .child(this.row("Claude", this.claudePlan, this.claude))
+      .child(this.row("Antigravity", this.antigravity?.plan, this.antigravity, false,
+        "mods/agent-quota/icons/antigravity.svg"));
   }
 }
