@@ -4,7 +4,7 @@
 **/jsconfig.json
 
 # Machine-local Herdr runtime config, state, snapshots, backups, and diagnostics
-/herdr/profiles/**/mods/context-bar/config.json
+/herdr/app/mods/context-bar/config.json
 /herdr/**/backups/
 /herdr/**/data/
 *.error

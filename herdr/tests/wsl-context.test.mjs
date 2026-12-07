@@ -9,19 +9,12 @@ import { test } from "node:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const installScript = fileURLToPath(new URL("../Install.ps1", import.meta.url));
-const wslCollector = fileURLToPath(
-  new URL("../profiles/windows-wsl/wsl/claude-statusline.py", import.meta.url),
-);
-const wslRevive = fileURLToPath(
-  new URL("../profiles/windows-wsl/wsl/revive-wsl.py", import.meta.url),
-);
-const wslConfigure = fileURLToPath(
-  new URL("../profiles/windows-wsl/wsl/configure-wsl.py", import.meta.url),
-);
+const wslCollector = fileURLToPath(new URL("../wsl/claude-statusline.py", import.meta.url));
+const wslRevive = fileURLToPath(new URL("../wsl/revive-wsl.py", import.meta.url));
+const wslConfigure = fileURLToPath(new URL("../wsl/configure-wsl.py", import.meta.url));
 const quotaMod = fileURLToPath(new URL("../app/mods/agent-quota/main.js", import.meta.url));
-const contextHelper = fileURLToPath(
-  new URL("../app/mods/better-sidebar/views/context.js", import.meta.url),
-);
+const contextBarMod = fileURLToPath(new URL("../app/mods/context-bar/main.js", import.meta.url));
+const contextHelper = fileURLToPath(new URL("../app/mods/better-sidebar/views/context.js", import.meta.url));
 
 function createNode(kind, extra = {}) {
   const node = { kind, ...extra, items: [] };
@@ -65,12 +58,12 @@ function collectText(node, out = []) {
   return out;
 }
 
-test("AgentQuota renders N generalized contexts with custom labels and per-context provider toggles", () => {
+test("AgentQuota renders N contexts, migrates legacy indiv/work keys, and toggles providers", () => {
   const contexts = {
     allLabel: "All",
     items: [
-      { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
-      { id: "wsl", label: "Company", sub: "WSL", machine: "wsl", color: "#e3814f" },
+      { id: "local", label: "Local", sub: "Win", machine: null, color: "#60a5fa" },
+      { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
       { id: "vps", label: "Lab", sub: "VPS", machine: "vps", color: "#22a99a" },
     ],
   };
@@ -80,7 +73,7 @@ test("AgentQuota renders N generalized contexts with custom labels and per-conte
     "my.contexts": contexts,
   };
   let activeSpaces = [{ id: "s1", machine: null, active: true }];
-  const store = new Map();
+  const store = new Map([["agent-quota.providers", JSON.stringify({ indiv: ["claude"], work: ["codex", "claude"] })]]);
   const source = readFileSync(quotaMod, "utf8")
     .replace(/^import .*;\r?\n/gm, "")
     .replace("export default class", "class");
@@ -116,6 +109,10 @@ test("AgentQuota renders N generalized contexts with custom labels and per-conte
   const view = new AgentQuota();
   view.init({}, { timer: { every() {} }, spawn() {} });
 
+  // Legacy indiv/work keys were migrated in localStorage to local/wsl.
+  const migrated = JSON.parse(store.get("agent-quota.providers"));
+  assert.deepEqual(migrated, { local: ["claude"], wsl: ["codex", "claude"] });
+
   const future = Math.floor(Date.now() / 1000) + 7200;
   view.codex = { plan: "plus", windows: [{ minutes: 300, usedPercent: 10, resetsAt: future }] };
   view.claude = { windows: [{ minutes: 300, usedPercent: 20, resetsAt: future }] };
@@ -129,52 +126,102 @@ test("AgentQuota renders N generalized contexts with custom labels and per-conte
   };
   view.remoteClaudePlan = { wsl: "Max", vps: "Pro" };
 
-  // Remote context uses renamed label ("Company · WSL") and defaults to Claude only.
+  // Reset to defaults restores wsl -> ["claude"] and local -> ["codex", "claude", "antigravity"].
+  view.resetProviders({ notify() {} });
   const wslTree = view.render();
-  assert.deepEqual(
-    wslTree.items.map((item) => item.id),
-    ["quota-env-header", "Claude"],
-  );
+  assert.deepEqual(wslTree.items.map((item) => item.id), ["quota-env-header", "Claude"]);
   const wslText = collectText(wslTree);
-  assert.ok(wslText.includes("Company · WSL"));
+  assert.ok(wslText.includes("Work · WSL"));
   assert.ok(wslText.includes("65%"));
   assert.ok(wslText.includes("Max"));
   assert.ok(!wslText.includes("Antigravity"));
 
-  // Toggle Codex on for WSL context via UI helper and reset back.
+  // Toggle Codex on for WSL context via UI helper and verify.
   view.toggleProvider(contexts.items[1], "codex", { notify() {} });
   const wslBothTree = view.render();
-  assert.deepEqual(
-    wslBothTree.items.map((item) => item.id),
-    ["quota-env-header", "Codex", "Claude"],
-  );
+  assert.deepEqual(wslBothTree.items.map((item) => item.id), ["quota-env-header", "Codex", "Claude"]);
   assert.ok(collectText(wslBothTree).includes("45%"));
-  view.resetProviders({ notify() {} });
-  assert.deepEqual([...view.providersFor(contexts.items[1])], ["claude"]);
 
-  // Local context renders custom label ("Home · Win") and all 3 local providers.
+  // Local context renders all 3 local providers.
   sharedState["my.context"] = "local";
   const localTree = view.render();
-  assert.deepEqual(
-    localTree.items.map((item) => item.id),
-    ["quota-env-header", "Codex", "Claude", "Antigravity"],
-  );
-  const localText = collectText(localTree);
-  assert.ok(localText.includes("Home · Win"));
-  assert.ok(localText.includes("10%"));
-  assert.ok(localText.includes("30%"));
+  assert.deepEqual(localTree.items.map((item) => item.id), ["quota-env-header", "Codex", "Claude", "Antigravity"]);
+  assert.ok(collectText(localTree).includes("Local · Win"));
 
-  // Third remote context ("vps") renders independently with its own label and data.
+  // Third remote context ("vps") renders independently.
   sharedState["my.context"] = "vps";
-  const vpsTree = view.render();
-  const vpsText = collectText(vpsTree);
+  const vpsText = collectText(view.render());
   assert.ok(vpsText.includes("Lab · VPS"));
   assert.ok(vpsText.includes("80%"));
 
   // ALL mode follows active space machine.
   sharedState["my.context"] = "all";
   activeSpaces = [{ id: "wsl/s2", machine: "wsl", active: true }];
-  assert.ok(collectText(view.render()).includes("Company · WSL"));
+  assert.ok(collectText(view.render()).includes("Work · WSL"));
+});
+
+test("ContextBar hides itself on single-machine setups and activates dynamically for remote machines", () => {
+  let machineList = [];
+  const sharedState = {};
+  const resized = [];
+  const store = new Map();
+  const source = readFileSync(contextBarMod, "utf8")
+    .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\r?\n/gm, "")
+    .replace("export default class", "class");
+  const env = {
+    View: class {},
+    Input: { new: () => createNode("Input") },
+    InputState: { new: () => ({ on() {}, focus() {}, set_selected_range() {}, value: () => "" }) },
+    div: () => createNode("div"),
+    h_flex: () => createNode("h_flex"),
+    v_flex: () => createNode("v_flex"),
+    agents: () => [],
+    appHome: () => "/tmp/herdr",
+    checking: () => false,
+    closeOverlay: () => {},
+    exec: async () => ({ stdout: "" }),
+    hc: async () => ({ stdout: "{}" }),
+    layout: () => ({ id: "sidebar", size: { px: 280 } }),
+    machines: () => machineList,
+    nextCommand: () => new Promise(() => {}),
+    openOverlay: () => {},
+    props: () => ({}),
+    readTextFile: async () => "",
+    run: (name, args) => { if (name === "layout.resize") resized.push(args); },
+    setShared: (k, v) => { sharedState[k] = v; },
+    setWindowTitle: () => {},
+    shared: (k) => sharedState[k] ?? null,
+    spaces: () => [],
+    terminals: () => [],
+    window: () => ({ platform: "windows" }),
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    },
+    theme: () => ({
+      chrome: "#111", border: "#222", surface: "#333", raised: "#444", hover: "#555", selected: "#333",
+      foreground: "#fff", muted: "#999", dim: "#777", accent: "#09f", blocked: "#f33", done: "#0c6",
+    }),
+  };
+
+  const ContextBar = vm.runInNewContext(source + "\nContextBar", env);
+  const bar = new ContextBar();
+  bar.init({}, { spawn() {}, timer: { every() {} }, notify() {} });
+
+  // Single-machine setup: inert (my.contexts = null, bar stays hidden at 0px).
+  bar.publishContexts();
+  assert.equal(sharedState["my.contexts"], null);
+  const hiddenTree = bar.render();
+  assert.equal(hiddenTree.id, "context-bar-hidden");
+  assert.deepEqual(resized, []);
+
+  // Once a remote machine connects: publishes Local + machine and resizes to 36px.
+  machineList = [{ name: "wsl", layout: "ready" }];
+  bar.publishContexts();
+  assert.deepEqual(Array.from(sharedState["my.contexts"].items, (i) => i.id), ["local", "wsl"]);
+  const visibleTree = bar.render();
+  assert.equal(visibleTree.id, "context-bar-root");
+  assert.deepEqual(JSON.parse(JSON.stringify(resized)), [{ id: "context-bar", px: 36 }]);
 });
 
 test("better-sidebar context helper supports N contexts and stays inert without published contexts", () => {
@@ -199,8 +246,8 @@ test("better-sidebar context helper supports N contexts and stays inert without 
   contexts = {
     allLabel: "All",
     items: [
-      { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
-      { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
+      { id: "local", label: "Local", sub: "Win", machine: null, color: "#60a5fa" },
+      { id: "wsl", label: "wsl", sub: "WSL", machine: "wsl", color: "#e3814f" },
       { id: "vps", label: "Lab", sub: "VPS", machine: "vps", color: "#22a99a" },
     ],
   };
@@ -212,96 +259,59 @@ test("better-sidebar context helper supports N contexts and stays inert without 
   assert.equal(api.matchesContext("vps", "vps"), true);
   assert.equal(api.matchesContext("wsl", "all"), true);
   assert.equal(api.contextForMachine("vps").label, "Lab");
-  assert.equal(api.contextForMachine(null).label, "Home");
+  assert.equal(api.contextForMachine(null).label, "Local");
   assert.equal(api.agentMachineOf({ space: "s1", address: "vps/t1" }, new Map()), "vps");
   assert.equal(api.agentMachineOf({ space: "s1", address: "t1" }, new Map()), null);
 });
 
-test("Install.ps1 separates default cross-platform base from windows-wsl profile idempotently", (t) => {
-  if (process.platform !== "win32") {
-    t.skip("windows-wsl profile install test runs on Windows");
-    return;
-  }
-  const scratch = mkdtempSync(join(tmpdir(), "herdr profile test "));
+test("Install.ps1 installs the universal Desktop setup idempotently", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "herdr universal test "));
   try {
-    const baseHome = join(scratch, "default home");
-    const wslHome = join(scratch, "wsl home");
-    const commonEnv = {
+    const appHome = join(scratch, "herdr app home");
+    const env = {
       ...process.env,
+      HERDR_APP_HOME: appHome,
       CLAUDE_CONFIG_DIR: join(scratch, "claude"),
       CODEX_HOME: join(scratch, "codex"),
       ANTIGRAVITY_CONFIG_DIR: join(scratch, "agy"),
       ANTIGRAVITY_HOOKS_DIR: join(scratch, "agy-hooks"),
     };
 
-    // Default profile omits Windows/WSL-only mods and layout blocks.
     execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
       cwd: repoRoot,
-      env: { ...commonEnv, HERDR_APP_HOME: baseHome },
+      env,
       encoding: "utf8",
     });
-    assert.equal(existsSync(join(baseHome, "mods/context-bar/main.js")), false);
-    assert.equal(existsSync(join(baseHome, "mods/context-status/main.js")), false);
-    assert.equal(existsSync(join(baseHome, "mods/my-toast/main.js")), false);
-    const baseLayout = JSON.parse(readFileSync(join(baseHome, "layouts/my-main.json"), "utf8"));
-    assert.equal(baseLayout.toast, undefined);
-    const baseSidebar = baseLayout.children.find((n) => n.id === "sidebar");
-    assert.equal(baseSidebar.children.some((n) => n.id === "context-bar"), false);
 
-    // windows-wsl profile overlays context-bar, context-status, my-toast, and generalized context defaults.
-    execFileSync(
-      "pwsh",
-      [
-        "-NoProfile", "-ExecutionPolicy", "Bypass",
-        "-File", installScript,
-        "-Profile", "windows-wsl",
-        "-SkipWslSetup",
-      ],
-      {
-        cwd: repoRoot,
-        env: { ...commonEnv, HERDR_APP_HOME: wslHome },
-        encoding: "utf8",
-      },
-    );
-    assert.equal(existsSync(join(wslHome, "mods/context-bar/main.js")), true);
-    assert.equal(existsSync(join(wslHome, "mods/context-status/main.js")), true);
-    assert.equal(existsSync(join(wslHome, "mods/my-toast/main.js")), true);
-    const wslLayout = JSON.parse(readFileSync(join(wslHome, "layouts/my-main.json"), "utf8"));
-    assert.equal(wslLayout.toast, "my-toast");
-    const wslSidebar = wslLayout.children.find((n) => n.id === "sidebar");
-    const quotaIdx = wslSidebar.children.findIndex((n) => n.id === "agent-quota");
-    const footerIdx = wslSidebar.children.findIndex((n) => n.id === "sidebar-footer");
+    assert.equal(existsSync(join(appHome, "mods/context-bar/main.js")), true);
+    assert.equal(existsSync(join(appHome, "mods/context-status/main.js")), true);
+    assert.equal(existsSync(join(appHome, "mods/my-toast/main.js")), true);
+    assert.equal(existsSync(join(appHome, "mods/my-toast/toast.ps1")), true);
+    const layout = JSON.parse(readFileSync(join(appHome, "layouts/my-main.json"), "utf8"));
+    assert.equal(layout.toast, "my-toast");
+    const sidebar = layout.children.find((n) => n.id === "sidebar");
+    const quotaIdx = sidebar.children.findIndex((n) => n.id === "agent-quota");
+    const footerIdx = sidebar.children.findIndex((n) => n.id === "sidebar-footer");
     assert.equal(quotaIdx + 1, footerIdx);
-    assert.equal(wslSidebar.children.some((n) => n.id === "context-bar"), true);
-    const wslWork = wslLayout.children.find((n) => n.id === "work");
-    assert.equal(wslWork.children.some((n) => n.id === "status" && n.content?.mod === "context-status"), true);
-    const wslKeys = JSON.parse(readFileSync(join(wslHome, "keys.json"), "utf8"));
-    assert.equal(wslKeys.global["alt-w"], "context-bar.cycle");
-    assert.equal(wslKeys.global["ctrl-+"], "app.zoom_in");
-    assert.equal(existsSync(join(wslHome, "mods/my-toast/toast.ps1")), true);
-    const wslQuotaMod = JSON.parse(readFileSync(join(wslHome, "mods/agent-quota/mod.json"), "utf8"));
-    assert.deepEqual(wslQuotaMod.settings.providers.wsl, ["claude"]);
+    const ctxBar = sidebar.children.find((n) => n.id === "context-bar");
+    assert.equal(ctxBar.size.px, 0);
+    const work = layout.children.find((n) => n.id === "work");
+    assert.equal(work.children.some((n) => n.id === "status" && n.content?.mod === "context-status"), true);
+    const keys = JSON.parse(readFileSync(join(appHome, "keys.json"), "utf8"));
+    assert.equal(keys.global["alt-w"], "context-bar.cycle");
+    assert.equal(keys.global["ctrl-+"], "app.zoom_in");
 
-    // Second windows-wsl install must be idempotent (no backups created for unchanged files).
-    const backupsBefore = existsSync(join(wslHome, "backups"))
-      ? readdirSync(join(wslHome, "backups")).length
+    // Second install must be idempotent (no backups created for unchanged files).
+    const backupsBefore = existsSync(join(appHome, "backups"))
+      ? readdirSync(join(appHome, "backups")).length
       : 0;
-    execFileSync(
-      "pwsh",
-      [
-        "-NoProfile", "-ExecutionPolicy", "Bypass",
-        "-File", installScript,
-        "-Profile", "windows-wsl",
-        "-SkipWslSetup",
-      ],
-      {
-        cwd: repoRoot,
-        env: { ...commonEnv, HERDR_APP_HOME: wslHome },
-        encoding: "utf8",
-      },
-    );
-    const backupsAfter = existsSync(join(wslHome, "backups"))
-      ? readdirSync(join(wslHome, "backups")).length
+    execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
+      cwd: repoRoot,
+      env,
+      encoding: "utf8",
+    });
+    const backupsAfter = existsSync(join(appHome, "backups"))
+      ? readdirSync(join(appHome, "backups")).length
       : 0;
     assert.equal(backupsAfter, backupsBefore);
   } finally {
@@ -342,7 +352,6 @@ test("WSL claude-statusline.py collects 5h and weekly windows and ignores empty 
     assert.deepEqual(first.windows[0], { minutes: 300, usedPercent: 37.5, resetsAt: 1800000000 });
     assert.deepEqual(first.windows[1], { minutes: 10080, usedPercent: 62, resetsAt: 1800500000 });
 
-    // Empty / missing rate_limits must preserve the previous valid snapshot.
     execFileSync(pythonBin, [wslCollector], {
       input: JSON.stringify({ model: { id: "claude" } }),
       env: { ...process.env, HERDR_WSL_QUOTA_CACHE: cachePath },
@@ -370,7 +379,7 @@ test("WSL revive-wsl.py classifies states and guards against typing into running
   }
 
   const checkScript = `
-import importlib.util, json
+import importlib.util
 spec = importlib.util.spec_from_file_location("revive_wsl", ${JSON.stringify(wslRevive)})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -391,7 +400,6 @@ assert mod.state_of(rec, None, 100, "Mon Jan 1 00:00:00 2026") == "interrupted"
 failed_rec = {**rec, "failed": 1700000000000}
 assert mod.state_of(failed_rec, None, 200, "Tue Jan 2 00:00:00 2026") == "failed"
 
-# Descendant agent detection prevents typing resume command into an already-booting claude process.
 table = {
   200: {"pid": 200, "ppid": 1, "since": "Tue Jan 2 00:00:00 2026", "argv": ["-zsh"]},
   201: {"pid": 201, "ppid": 200, "since": "Tue Jan 2 00:00:01 2026", "argv": ["/home/dev/.local/bin/claude", "--resume", "abc-123"]},
@@ -439,7 +447,6 @@ test("WSL configure-wsl.py patches statusLine and Claude/Codex hooks idempotentl
     assert.match(claudeJson.hooks.SessionStart[0].hooks[0].command, /revive-wsl\.py.*--agent claude/);
     assert.match(codexJson.hooks.SessionStart[0].hooks[0].command, /revive-wsl\.py.*--agent codex/);
 
-    // Re-running must be idempotent with zero changes.
     execFileSync(pythonBin, [wslConfigure], { env, encoding: "utf8" });
     assert.equal(readFileSync(join(claudeDir, "settings.json"), "utf8"), claudeFirst);
     assert.equal(readFileSync(join(codexDir, "hooks.json"), "utf8"), codexFirst);

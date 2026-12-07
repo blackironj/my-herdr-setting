@@ -27,14 +27,36 @@ function Invoke-WslText([string[]]$WslArgs) {
     return ($out | ForEach-Object { $_.Replace([string][char]0, '').Replace([string][char]0xFEFF, '') })
 }
 
+# Stream file contents via stdin rather than command-line args so large scripts
+# never hit Windows CreateProcess's 32,767-character command-line limit.
 function Copy-WslExecutable([string]$SourcePath, [string]$DestPath) {
-    $content = [IO.File]::ReadAllText($SourcePath).Replace("`r`n", "`n")
-    $b64 = [Convert]::ToBase64String($utf8.GetBytes($content))
-    $null = Invoke-WslText @(
+    $bytes = $utf8.GetBytes([IO.File]::ReadAllText($SourcePath).Replace("`r`n", "`n"))
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo.FileName = 'wsl.exe'
+    foreach ($arg in @(
         '-d', $Distro, '-e', 'python3', '-c',
-        'import base64, os, pathlib, sys; p=pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(base64.b64decode(sys.argv[2])); os.chmod(p, 0o755)',
-        $DestPath, $b64
-    )
+        'import os, pathlib, sys; p=pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(sys.stdin.buffer.read()); os.chmod(p, 0o755)',
+        $DestPath
+    )) {
+        $null = $proc.StartInfo.ArgumentList.Add($arg)
+    }
+    $proc.StartInfo.UseShellExecute = $false
+    $proc.StartInfo.RedirectStandardInput = $true
+    $proc.StartInfo.RedirectStandardError = $true
+    try {
+        $null = $proc.Start()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $proc.StandardInput.BaseStream.Flush()
+        $proc.StandardInput.Close()
+        $proc.WaitForExit()
+        $err = $stderrTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0) {
+            throw "Failed to copy $SourcePath to WSL ${DestPath}: $err"
+        }
+    } finally {
+        $proc.Dispose()
+    }
 }
 
 $hcCmd = Get-Command hc -CommandType Application -ErrorAction SilentlyContinue
@@ -72,15 +94,13 @@ if (-not $existing) {
     Write-Output "    Machine '$Machine' already registered ($($existing.state))"
 }
 
-$wslSrcDir = Join-Path $PSScriptRoot 'wsl'
-
 Write-Output "==> Installing WSL quota collectors and lazy-restore engine"
 $null = Invoke-WslText @('-d', $Distro, '-e', 'sh', '-c', 'mkdir -p "$HOME/.config/herdr-wsl-quota" "$HOME/.cache/herdr-agent-quota" "$HOME/.config/herdr-wsl-revive" "$HOME/.local/state/herdr-wsl-revive/claims"')
 foreach ($file in @('claude-statusline.py', 'codex-quota.py')) {
-    Copy-WslExecutable (Join-Path $wslSrcDir $file) "$wslHome/.config/herdr-wsl-quota/$file"
+    Copy-WslExecutable (Join-Path $PSScriptRoot $file) "$wslHome/.config/herdr-wsl-quota/$file"
 }
-Copy-WslExecutable (Join-Path $wslSrcDir 'revive-wsl.py') "$wslHome/.config/herdr-wsl-revive/revive-wsl.py"
-Copy-WslExecutable (Join-Path $wslSrcDir 'configure-wsl.py') "$wslHome/.config/herdr-wsl-revive/configure-wsl.py"
+Copy-WslExecutable (Join-Path $PSScriptRoot 'revive-wsl.py') "$wslHome/.config/herdr-wsl-revive/revive-wsl.py"
+Copy-WslExecutable (Join-Path $PSScriptRoot 'configure-wsl.py') "$wslHome/.config/herdr-wsl-revive/configure-wsl.py"
 
 Write-Output "==> Configuring WSL Claude statusLine and Claude/Codex revive hooks"
 $cfgArgs = @('-d', $Distro, '-e', 'python3', "$wslHome/.config/herdr-wsl-revive/configure-wsl.py")

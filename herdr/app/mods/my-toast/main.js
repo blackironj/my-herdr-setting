@@ -22,18 +22,14 @@ const LEVEL_META = {
   info: { color: (t) => t.accent, pill: "Info" },
 };
 
-const FALLBACK_CONTEXTS = [
-  { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
-  { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
-];
-
 function contextItems() {
   const published = shared("my.contexts")?.items;
-  return Array.isArray(published) && published.length ? published : FALLBACK_CONTEXTS;
+  return Array.isArray(published) ? published : [];
 }
 
 function detectContext(p) {
   const items = contextItems();
+  if (!items.length) return null;
   const findByMachine = (machine) => items.find((c) => (c.machine ?? null) === (machine ?? null)) ?? null;
   const args = p?.action?.args ?? {};
   const target = String(args.pane ?? args.terminal ?? args.id ?? "");
@@ -81,7 +77,9 @@ function sendWindowsToast(title, body) {
       "Bypass",
       "-File",
       `${appHome()}/mods/my-toast/toast.ps1`,
+      "-Title",
       safeTitle,
+      "-Body",
       safeBody,
     ],
     { timeout: 5000 },
