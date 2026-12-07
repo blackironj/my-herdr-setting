@@ -2,6 +2,9 @@
 /herdr/app/mods/**/gpui-kit.d.ts
 /herdr/app/mods/**/herdr.d.ts
 /herdr/app/mods/**/jsconfig.json
+/herdr/profiles/**/mods/**/gpui-kit.d.ts
+/herdr/profiles/**/mods/**/herdr.d.ts
+/herdr/profiles/**/mods/**/jsconfig.json
 
 # Python bytecode
 __pycache__/
