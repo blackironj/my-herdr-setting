@@ -1,33 +1,47 @@
 import { run, setShared, shared } from "herdr";
 
-export const ENV_COLORS = {
-  indiv: { accent: "#60a5fa", text: "#60a5fa", bg: "#60a5fa1e", label: "Indiv" },
-  work: { accent: "#e3814f", text: "#e3814f", bg: "#e3814f22", label: "Work" },
-};
+export function contextItems() {
+  const published = shared("my.contexts")?.items;
+  return Array.isArray(published) ? published : [];
+}
 
 export function hasSplitContext() {
-  const ctx = shared("my.context");
-  return Boolean(shared("my.wsl")) || ctx === "indiv" || ctx === "work";
+  return contextItems().length > 0;
 }
 
-export function activeContext() {
+export function activeContextId() {
   if (!hasSplitContext()) return "all";
+  const items = contextItems();
   const value = shared("my.context");
-  return value === "indiv" || value === "work" || value === "all" ? value : "all";
+  if (value === "all") return "all";
+  if (value === "indiv") return items.find((c) => !c.machine)?.id ?? "all";
+  if (value === "work") return items.find((c) => Boolean(c.machine))?.id ?? "all";
+  return items.some((c) => c.id === value) ? value : "all";
 }
 
-export function wslMachineName() {
-  return shared("my.wsl")?.machine || "wsl";
+export function selectedContext(id = activeContextId()) {
+  if (id === "all") return null;
+  return contextItems().find((c) => c.id === id) ?? null;
 }
 
-export function isWorkMachine(machine) {
-  return Boolean(machine);
+export function contextForMachine(machine) {
+  const m = machine ?? null;
+  return (
+    contextItems().find((c) => (c.machine ?? null) === m) ?? {
+      id: m ?? "local",
+      label: m ?? "This computer",
+      sub: m ?? "Local",
+      machine: m,
+      color: m ? "#e3814f" : "#60a5fa",
+    }
+  );
 }
 
-export function matchesContext(machine, ctx = activeContext()) {
-  if (ctx === "indiv") return !isWorkMachine(machine);
-  if (ctx === "work") return isWorkMachine(machine);
-  return true;
+export function matchesContext(machine, id = activeContextId()) {
+  if (id === "all") return true;
+  const ctx = selectedContext(id);
+  if (!ctx) return true;
+  return (ctx.machine ?? null) === (machine ?? null);
 }
 
 export function agentMachineOf(agent, spaceById) {
@@ -36,13 +50,13 @@ export function agentMachineOf(agent, spaceById) {
   return agent.address.includes("/") ? agent.address.split("/")[0] : null;
 }
 
-export function jumpToAgentWithContext(agent, isWork) {
-  const ctx = activeContext();
-  if ((ctx === "work" && !isWork) || (ctx === "indiv" && isWork)) {
-    const next = isWork ? "work" : "indiv";
-    setShared("my.context", next);
+export function jumpToAgentWithContext(agent, machine) {
+  const target = contextForMachine(machine);
+  const current = activeContextId();
+  if (current !== "all" && current !== target.id) {
+    setShared("my.context", target.id);
     try {
-      localStorage.setItem("my.context", next);
+      localStorage.setItem("my.context", target.id);
     } catch {}
   }
   run("pane.focus", { pane: agent.pane });

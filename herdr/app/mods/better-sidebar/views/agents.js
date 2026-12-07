@@ -22,7 +22,13 @@ import { findNode } from "./find-node.js";
 import { loadSettings } from "../settings.js";
 import { DEFAULT_SETTINGS } from "../defaults.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
-import { ENV_COLORS, activeContext, agentMachineOf, hasSplitContext, matchesContext } from "./context.js";
+import {
+  activeContextId,
+  agentMachineOf,
+  contextForMachine,
+  hasSplitContext,
+  matchesContext,
+} from "./context.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -402,10 +408,10 @@ export class Agents {
     const sort = sortOf();
     const all = terminals();
     const now = Date.now();
-    const ctx = activeContext();
+    const ctxId = activeContextId();
     const spaceById = new Map(spaces().map((s) => [s.id, s]));
     const rawAgents = agents();
-    const unordered = rawAgents.filter((a) => matchesContext(agentMachineOf(a, spaceById), ctx));
+    const unordered = rawAgents.filter((a) => matchesContext(agentMachineOf(a, spaceById), ctxId));
     this.listed = new Map(rawAgents.map((a) => [a.address, a.status]));
     this.track(rawAgents, now);
     this.hold(rawAgents);
@@ -580,10 +586,10 @@ export class Agents {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
-    // An agent on another machine (`wsl/t7`) says which; in All view tag both Work and Indiv.
+    // An agent on another machine (`wsl/t7`) says which; in All view tag with its context label.
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
-    const showEnvTag = !view.nested && hasSplitContext() && activeContext() === "all";
-    const envStyle = machine ? ENV_COLORS.work : ENV_COLORS.indiv;
+    const showEnvTag = !view.nested && hasSplitContext() && activeContextId() === "all";
+    const envCtx = showEnvTag ? contextForMachine(machine) : null;
     return h_flex()
       .id(`ag-${a.address}`)
       .px(8)
@@ -610,11 +616,11 @@ export class Agents {
             .px(4)
             .py(1)
             .rounded(4)
-            .bg(envStyle.bg)
+            .bg(`${envCtx.color}20`)
             .text_size(9.5)
-            .font_bold()
-            .text_color(envStyle.accent)
-            .child(envStyle.label),
+            .font_medium()
+            .text_color(envCtx.color)
+            .child(envCtx.label),
         ),
       )
       .when(!showEnvTag && Boolean(machine), (el) =>

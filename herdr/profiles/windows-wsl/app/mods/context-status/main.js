@@ -2,10 +2,28 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, keys, run, setShared, shared, spaces, theme, window } from "herdr";
 
-const ENV_META = {
-  work: { dot: "#e3814f", bg: "#e3814f22", text: "#e3814f", label: "Work · WSL" },
-  indiv: { dot: "#60a5fa", bg: "#60a5fa1e", text: "#60a5fa", label: "Indiv · Win" },
-};
+const FALLBACK_CONTEXTS = [
+  { id: "local", label: "Indiv", sub: "Win", machine: null, color: "#60a5fa" },
+  { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
+];
+
+function contextItems() {
+  const published = shared("my.contexts")?.items;
+  return Array.isArray(published) && published.length ? published : FALLBACK_CONTEXTS;
+}
+
+function contextForMachine(machine, items = contextItems()) {
+  const m = machine ?? null;
+  return (
+    items.find((c) => (c.machine ?? null) === m) ?? {
+      id: m ?? "local",
+      label: m ?? "Local",
+      sub: m ?? "Local",
+      machine: m,
+      color: m ? "#e3814f" : "#60a5fa",
+    }
+  );
+}
 
 function elapsed(since, now) {
   if (!since) return "";
@@ -15,19 +33,18 @@ function elapsed(since, now) {
   return `${Math.floor(mins / 60)}h`;
 }
 
-function agentIsWork(agent, spaceById) {
+function agentMachine(agent, spaceById) {
   const space = spaceById.get(agent.space);
-  if (space) return Boolean(space.machine);
-  return agent.address.includes("/");
+  if (space) return space.machine ?? null;
+  return agent.address.includes("/") ? agent.address.split("/")[0] : null;
 }
 
-function jumpToAgent(agent, isWork) {
-  const ctx = shared("my.context");
-  if ((ctx === "work" && !isWork) || (ctx === "indiv" && isWork)) {
-    const next = isWork ? "work" : "indiv";
-    setShared("my.context", next);
+function jumpToAgent(agent, ctx) {
+  const current = shared("my.context");
+  if (current && current !== "all" && current !== ctx.id) {
+    setShared("my.context", ctx.id);
     try {
-      localStorage.setItem("my.context", next);
+      localStorage.setItem("my.context", ctx.id);
     } catch {}
   }
   run("pane.focus", { pane: agent.pane });
@@ -38,11 +55,10 @@ export default class ContextStatus extends View {
     cx.timer.every(15_000, (cx) => cx.notify());
   }
 
-  envPill(activeSpace) {
-    const isWork = Boolean(activeSpace?.machine);
-    const style = isWork ? ENV_META.work : ENV_META.indiv;
-    const distro = shared("my.wsl")?.distro;
-    const text = isWork && distro ? `${style.label} (${distro})` : style.label;
+  envPill(activeSpace, items) {
+    const ctx = contextForMachine(activeSpace?.machine, items);
+    const suffix = ctx.distro ? ` (${ctx.distro})` : ctx.sub && ctx.sub !== ctx.label ? ` · ${ctx.sub}` : "";
+    const text = `${ctx.label}${suffix}`;
     return h_flex()
       .id("status-env-pill")
       .flex_none()
@@ -51,25 +67,26 @@ export default class ContextStatus extends View {
       .gap(5)
       .items_center()
       .rounded(5)
-      .bg(style.bg)
+      .bg(`${ctx.color}20`)
       .cursor_pointer()
-      .tooltip("Switch Work / Indiv (Alt+W)")
+      .tooltip("Switch context (Alt+W)")
       .on_click(() => {
-        const next = isWork ? "indiv" : "work";
-        setShared("my.context", next);
+        if (!items.length) return;
+        const idx = items.findIndex((c) => c.id === ctx.id);
+        const next = items[(idx + 1 + items.length) % items.length];
+        setShared("my.context", next.id);
         try {
-          localStorage.setItem("my.context", next);
+          localStorage.setItem("my.context", next.id);
         } catch {}
-        const target = spaces().find((s) => Boolean(s.machine) === (next === "work"));
+        const target = spaces().find((s) => (s.machine ?? null) === (next.machine ?? null));
         if (target) run("space.select", { id: target.id });
       })
-      .child(div().size(6).rounded(3).flex_none().bg(style.dot))
-      .child(div().text_size(11).font_medium().text_color(style.text).child(text));
+      .child(div().size(6).rounded(3).flex_none().bg(ctx.color))
+      .child(div().text_size(11).font_medium().text_color(ctx.color).child(text));
   }
 
-  alertPill(agent, isWork, now, t) {
+  alertPill(agent, ctx, now, t) {
     const blocked = agent.status === "blocked";
-    const env = isWork ? ENV_META.work : ENV_META.indiv;
     const statusColor = blocked ? t.blocked : t.done;
     const name = agent.space_name || agent.tab_name || agent.title || agent.address;
     const age = elapsed(agent.since, now);
@@ -84,10 +101,10 @@ export default class ContextStatus extends View {
       .rounded(5)
       .bg(`${statusColor}22`)
       .cursor_pointer()
-      .tooltip(`${blocked ? "Needs you" : "Done"} · ${env.label} · ${name}\nClick to jump`)
+      .tooltip(`${blocked ? "Needs you" : "Done"} · ${ctx.label} · ${name}\nClick to jump`)
       .hover((s) => s.bg(`${statusColor}33`))
-      .on_click(() => jumpToAgent(agent, isWork))
-      .child(div().size(5).rounded(3).flex_none().bg(env.dot))
+      .on_click(() => jumpToAgent(agent, ctx))
+      .child(div().size(5).rounded(3).flex_none().bg(ctx.color))
       .child(div().max_w(120).truncate().text_size(11).font_medium().text_color(t.foreground).child(name))
       .child(
         div()
@@ -101,6 +118,7 @@ export default class ContextStatus extends View {
   render() {
     const t = theme();
     const now = Date.now();
+    const items = contextItems();
     const sp = spaces();
     const spaceById = new Map(sp.map((s) => [s.id, s]));
     const activeSpace = sp.find((s) => s.active);
@@ -123,7 +141,7 @@ export default class ContextStatus extends View {
       .bg(t.chrome)
       .text_size(11.5)
       .text_color(t.muted)
-      .child(this.envPill(activeSpace))
+      .child(this.envPill(activeSpace, items))
       .when(Boolean(activeSpace?.branch), (el) =>
         el.child(
           h_flex()
@@ -146,7 +164,7 @@ export default class ContextStatus extends View {
             .children(
               urgent
                 .slice(0, 3)
-                .map((a) => this.alertPill(a, agentIsWork(a, spaceById), now, t)),
+                .map((a) => this.alertPill(a, contextForMachine(agentMachine(a, spaceById), items), now, t)),
             )
             .when(urgent.length > 3, (row) =>
               row.child(

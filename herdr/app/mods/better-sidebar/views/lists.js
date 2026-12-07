@@ -7,7 +7,14 @@ import { agents, focused, spaces, theme, setAgentOrder } from "herdr";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
 import { TEXT, Badge, Rail } from "./ui.js";
-import { ENV_COLORS, activeContext, agentMachineOf, hasSplitContext, jumpToAgentWithContext } from "./context.js";
+import {
+  activeContextId,
+  agentMachineOf,
+  contextForMachine,
+  hasSplitContext,
+  jumpToAgentWithContext,
+  matchesContext,
+} from "./context.js";
 
 const TABS = ["spaces", "agents"];
 
@@ -98,25 +105,24 @@ export class Lists {
     return root.child(body);
   }
 
-  // Compact alert strip: active only in split mode (Work/Indiv), surfacing blocked agents and cross-context done agents.
+  // Compact alert strip: active only in split mode, surfacing blocked agents and cross-context done agents.
   attentionStrip(t) {
     if (!hasSplitContext()) return null;
-    const ctx = activeContext();
+    const ctxId = activeContextId();
     const spaceById = new Map(spaces().map((s) => [s.id, s]));
     const urgent = agents()
       .filter((a) => {
         if (a.status === "blocked") return true;
         if (a.status !== "done") return false;
-        const isWork = Boolean(agentMachineOf(a, spaceById));
-        return (ctx === "work" && !isWork) || (ctx === "indiv" && isWork);
+        return !matchesContext(agentMachineOf(a, spaceById), ctxId);
       })
       .sort((a, b) => (b.status === "blocked") - (a.status === "blocked") || b.seq - a.seq);
     if (!urgent.length) return null;
 
     const item = (a) => {
       const blocked = a.status === "blocked";
-      const isWork = Boolean(agentMachineOf(a, spaceById));
-      const env = isWork ? ENV_COLORS.work : ENV_COLORS.indiv;
+      const machine = agentMachineOf(a, spaceById);
+      const env = contextForMachine(machine);
       const statusColor = blocked ? t.blocked : t.done;
       const name = a.space_name || a.tab_name || a.title || a.address;
       return h_flex()
@@ -131,8 +137,8 @@ export class Lists {
         .cursor_pointer()
         .tooltip(`${blocked ? "Needs you" : "Done"} · ${env.label} · ${name}\nClick to jump`)
         .hover((s) => s.bg(t.hover))
-        .on_click(() => jumpToAgentWithContext(a, isWork))
-        .child(div().size(6).rounded(3).flex_none().bg(env.accent))
+        .on_click(() => jumpToAgentWithContext(a, machine))
+        .child(div().size(6).rounded(3).flex_none().bg(env.color))
         .child(
           div()
             .flex_1()

@@ -22,7 +22,13 @@ import { loadSettings, duration } from "../settings.js";
 import { DEFAULT_SETTINGS } from "../defaults.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail, Menu, MenuLabel, MenuOption } from "./ui.js";
-import { ENV_COLORS, activeContext, hasSplitContext, isWorkMachine, matchesContext, wslMachineName } from "./context.js";
+import {
+  activeContextId,
+  contextForMachine,
+  hasSplitContext,
+  matchesContext,
+  selectedContext,
+} from "./context.js";
 
 // How the spaces list is ordered, picked from the menu beside New space and kept in shared
 // state like the agents' sort. Manual is Herdr's own order, the one dragging changes.
@@ -431,8 +437,9 @@ export class Spaces {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
-    const ctx = activeContext();
-    const rows = this.ordered().filter((r) => matchesContext(r.w.machine ?? null, ctx));
+    const ctxId = activeContextId();
+    const picked = selectedContext(ctxId);
+    const rows = this.ordered().filter((r) => matchesContext(r.w.machine ?? null, ctxId));
     // The shown space's group, so the list can scroll to it.
     this.shownGroup = null;
     // `under`, set by the lists view, adds rows beneath a space: its tabs and agents. A space
@@ -453,35 +460,33 @@ export class Spaces {
         ...this.machines.map((m) => m.name),
       ]),
     ].sort();
-    const visibleMachines =
-      ctx === "indiv" ? [null] : ctx === "work" ? remote : [null, ...remote];
-    if (ctx === "all" && !remote.length) {
+    if (picked) {
+      const targetMachine = picked.machine ?? null;
+      if (targetMachine && !remote.includes(targetMachine)) {
+        return [
+          div()
+            .id(`ctx-missing-${picked.id}`)
+            .px(10)
+            .py(10)
+            .text_size(TEXT.small)
+            .text_color(t.dim)
+            .child(`Machine "${targetMachine}" is not connected yet.`),
+        ];
+      }
+      const mine = rows.filter((r) => (r.w.machine ?? null) === targetMachine);
+      if (mine.length) return mine.flatMap(draw);
+      return [
+        this.machineLoading(targetMachine)
+          ? this.loadingRow(targetMachine, t, collapsed)
+          : this.newSpaceRow(targetMachine, t, collapsed),
+      ];
+    }
+    if (!remote.length) {
       return this.machineLoading(null) && !rows.length
         ? [this.loadingRow(null, t, collapsed)]
         : rows.flatMap(draw);
     }
-    if (ctx === "work" && !visibleMachines.length) {
-      return [
-        div()
-          .id("work-no-wsl")
-          .px(10)
-          .py(10)
-          .text_size(TEXT.small)
-          .text_color(t.dim)
-          .child("WSL machine not connected yet. Run Setup-Wsl.ps1."),
-      ];
-    }
-    if (ctx !== "all") {
-      const m = visibleMachines[0];
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
-      if (mine.length) return mine.flatMap(draw);
-      return [
-        this.machineLoading(m)
-          ? this.loadingRow(m, t, collapsed)
-          : this.newSpaceRow(m, t, collapsed),
-      ];
-    }
-    return visibleMachines.flatMap((m) => {
+    return [null, ...remote].flatMap((m) => {
       const head = this.machineHeader(m, t, collapsed);
       if (this.folded.has(m)) return [head];
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
@@ -534,8 +539,7 @@ export class Spaces {
     const machine = this.machines.find((k) => k.name === m);
     const connected = !m || machine?.state === "connected";
     const split = hasSplitContext();
-    const work = isWorkMachine(m);
-    const env = work ? ENV_COLORS.work : ENV_COLORS.indiv;
+    const ctx = split ? contextForMachine(m) : null;
     const head = h_flex()
       .id(`machine-${m ?? "local"}`)
       .h(26)
@@ -555,11 +559,13 @@ export class Spaces {
       })
       .child(
         split
-          ? Icon(m ? "server" : "monitor", 13).text_color(env.accent)
+          ? Icon(m ? "server" : "monitor", 13).text_color(ctx.color)
           : Icon(m ? "server" : "monitor", 13),
       );
     if (collapsed) return head;
-    const label = split ? (m ? `Work · ${m}` : "Indiv · Windows") : (m ?? "This computer");
+    const label = split
+      ? `${ctx.label}${ctx.sub && ctx.sub !== ctx.label ? ` · ${ctx.sub}` : ""}`
+      : (m ?? "This computer");
     return head
       .child(
         div()
@@ -582,7 +588,7 @@ export class Spaces {
           .size(6)
           .rounded(3)
           .flex_none()
-          .bg(connected ? (split ? env.accent : t.ansi2) : t.blocked),
+          .bg(connected ? (split ? ctx.color : t.ansi2) : t.blocked),
       )
       .child(Icon(`chevron-${this.folded.has(m) ? "right" : "down"}`, 11).text_color(t.dim));
   }
@@ -898,10 +904,8 @@ export class Spaces {
   }
 
   newSpaceButton() {
-    const ctx = activeContext();
-    const targetMachine = ctx === "work" ? wslMachineName() : ctx === "indiv" ? "" : undefined;
-    const label =
-      ctx === "work" ? "New WSL Work space" : ctx === "indiv" ? "New Windows Indiv space" : "New space";
+    const picked = selectedContext();
+    const label = picked ? `New ${picked.label} space` : "New space";
     return IconButton({
       id: "space-new",
       icon: "plus",
@@ -909,7 +913,7 @@ export class Spaces {
       iconSize: 14,
       muted: true,
       onClick: () =>
-        targetMachine === undefined ? run("space.new") : run("space.new", { machine: targetMachine }),
+        picked ? run("space.new", { machine: picked.machine ?? "" }) : run("space.new"),
     });
   }
 

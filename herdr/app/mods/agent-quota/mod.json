@@ -3,7 +3,7 @@
   "title": "Agent Quota",
   "settings": {
     "providers": {
-      "indiv": ["codex", "claude", "antigravity"]
+      "local": ["codex", "claude", "antigravity"]
     }
   }
 }
