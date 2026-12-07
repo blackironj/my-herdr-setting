@@ -204,3 +204,76 @@ test("WSL remote spaces restore lazily with machine-qualified addresses", async 
     ["wsl", "restore", "t7", "wsl-sess-1"],
   ]);
 });
+
+test("skips helper list when all recorded terminals in active space are already running their agent", async () => {
+  const state = {
+    spaces: () => [{ active: true, id: "space-one", tabs: [{ id: "tab-one" }] }],
+    panes: () => [{ terminal: "t1", tab: "tab-one" }, { terminal: "t2", tab: "tab-one" }],
+    terminals: () => [
+      {
+        address: "t1",
+        pid: 100,
+        foreground: { pid: 200, argv: ["C:\\Users\\me\\.local\\bin\\claude.exe", "--resume"] },
+        status: { app: "claude-code" },
+        labels: { "revive.session": "s1", "revive.agent": "claude" },
+      },
+      {
+        address: "t2",
+        pid: 101,
+        foreground: { pid: 201, argv: ["C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe"] },
+        status: { app: "antigravity" },
+        labels: { "revive.session": "s2", "revive.agent": "agy" },
+      },
+    ],
+    checking: () => false,
+    window: () => ({ visible: true }),
+    View: class {},
+  };
+  const source = readFileSync(new URL("main.js", mod), "utf8")
+    .replace(/^import .*;\r?\n/gm, "")
+    .replace("export default class", "class");
+  const Controller = vm.runInNewContext(source + "\nLazyRestore", state);
+  let called = 0;
+  let notified = 0;
+  const cx = { spawn: () => { called += 1; }, timer: { every() {} }, notify() { notified += 1; } };
+  const controller = new Controller();
+  controller.init({}, cx);
+  controller.failures.set("t1", { entry: entry("t1", "s1"), message: "old error" });
+  controller.signature = "";
+  controller.scan(cx);
+  assert.equal(called, 0);
+  assert.equal(controller.failures.size, 0);
+  assert.equal(notified, 1);
+});
+
+test("restores the focused pane before other lost terminals in the same space", async () => {
+  const state = {
+    spaces: () => [{ active: true, id: "space-one", tabs: [{ id: "tab-one" }, { id: "tab-two" }] }],
+    panes: () => [
+      { terminal: "t1", tab: "tab-one", focused: false },
+      { terminal: "t2", tab: "tab-two", focused: true },
+    ],
+    terminals: () => ["t1", "t2"].map((address) => ({
+      address, pid: 10, labels: { "revive.session": address, "revive.agent": "claude" },
+    })),
+    checking: () => false,
+    window: () => ({ visible: true }),
+    View: class {},
+  };
+  const source = readFileSync(new URL("main.js", mod), "utf8")
+    .replace(/^import .*;\r?\n/gm, "")
+    .replace("export default class", "class");
+  const Controller = vm.runInNewContext(source + "\nLazyRestore", state);
+  let task;
+  const cx = { spawn: (fn) => { task = fn(cx); }, timer: { every() {} }, notify() {} };
+  const controller = new Controller();
+  const restored = [];
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [entry("t1", "one"), entry("t2", "two")] };
+    restored.push(args[1]);
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  await task;
+  assert.deepEqual(restored, ["t2", "t1"]);
+});

@@ -3,6 +3,39 @@ import { h_flex } from "gpui-base";
 import { appHome, checking, exec, machines, panes, readTextFile, run, shared, spaces, terminals, theme, window } from "herdr";
 
 const REMOTE_SCRIPT_REL = ".config/herdr-wsl-revive/revive-wsl.py";
+const SUPPORTED_AGENTS = new Set(["claude", "codex", "agy"]);
+const SHELL_NAMES = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "pwsh", "powershell", "cmd"]);
+const AGENT_BINS = {
+  claude: new Set(["claude"]),
+  codex: new Set(["codex"]),
+  agy: new Set(["agy", "antigravity"]),
+};
+const AGENT_APPS = {
+  claude: new Set(["claude", "claude-code"]),
+  codex: new Set(["codex"]),
+  agy: new Set(["agy", "antigravity"]),
+};
+
+function baseWord(word) {
+  return String(word ?? "")
+    .replace(/.*[/\\]/, "")
+    .replace(/^-/, "")
+    .replace(/\.(?:exe|cmd|bat|com)$/i, "")
+    .toLowerCase();
+}
+
+function isClearlyRunning(terminal) {
+  const recAgent = terminal?.labels?.["revive.agent"];
+  if (!recAgent || !SUPPORTED_AGENTS.has(recAgent)) return false;
+  const fg = terminal.foreground;
+  if (!fg?.pid || !terminal.pid || fg.pid === terminal.pid) return false;
+  const argv = Array.isArray(fg.argv) ? fg.argv : [];
+  for (const word of argv.slice(0, 2)) {
+    if (AGENT_BINS[recAgent]?.has(baseWord(word))) return true;
+  }
+  const app = String(terminal.status?.app ?? "").toLowerCase();
+  return Boolean(app && AGENT_APPS[recAgent]?.has(app) && !SHELL_NAMES.has(baseWord(argv[0])));
+}
 
 function stripMachine(address, machine) {
   if (!machine) return address;
@@ -79,17 +112,43 @@ export default class LazyRestore extends View {
     );
     const signature = JSON.stringify([
       machine,
-      known.map((terminal) => [terminal.address, terminal.pid, terminal.foreground?.pid, terminal.labels]),
+      known.map((terminal) => [
+        terminal.address,
+        terminal.pid,
+        terminal.foreground?.pid,
+        terminal.foreground?.argv?.[0],
+        terminal.status?.app,
+        terminal.labels,
+      ]),
     ]);
     if (signature === this.signature) return;
     this.signature = signature;
     if (!known.length) return;
+    let clearedFailure = false;
+    for (const terminal of known) {
+      if (isClearlyRunning(terminal) && this.failures.delete(terminal.address)) {
+        clearedFailure = true;
+      }
+    }
+    if (known.every((terminal) => isClearlyRunning(terminal))) {
+      if (clearedFailure) cx.notify();
+      return;
+    }
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
         const result = await this.command(["list"], machine);
         if (!result) return;
-        for (const rawEntry of result.entries ?? []) {
+        const focusedTerminal = panes().find((pane) => pane.focused && pane.terminal)?.terminal ?? null;
+        const rawEntries = [...(result.entries ?? [])];
+        if (focusedTerminal) {
+          const focusedIndex = rawEntries.findIndex((item) => qualifyAddress(item.address, machine) === focusedTerminal);
+          if (focusedIndex > 0) {
+            const [focusedEntry] = rawEntries.splice(focusedIndex, 1);
+            rawEntries.unshift(focusedEntry);
+          }
+        }
+        for (const rawEntry of rawEntries) {
           if (!window()?.visible) break;
           const address = qualifyAddress(rawEntry.address, machine);
           const entry = { ...rawEntry, address, localAddress: rawEntry.address, machine };

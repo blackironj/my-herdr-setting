@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 VALID_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -246,21 +247,28 @@ def clear_labels(terminal_id: str) -> None:
     run_hc(args)
 
 
-def live_agent_in_terminal(term: dict, table: dict[int, dict]) -> str | None:
+def live_agent_from_terminal(term: dict) -> str | None:
     fg = term.get("foreground") or {}
     fg_argv = fg.get("argv") or []
     found = detect_agent_argv(fg_argv)
+    if found:
+        return found
+    status = term.get("status")
+    app = status.get("app") if isinstance(status, dict) else None
+    fg_pid = fg.get("pid")
+    if fg_pid and fg_pid != term.get("pid"):
+        return detect_agent_app(app)
+    return None
+
+
+def live_agent_in_terminal(term: dict, table: dict[int, dict]) -> str | None:
+    found = live_agent_from_terminal(term)
     if found:
         return found
     for proc in descendants_of(table, term.get("pid")):
         child_agent = detect_agent_argv(proc["argv"])
         if child_agent:
             return child_agent
-    status = term.get("status")
-    app = status.get("app") if isinstance(status, dict) else None
-    fg_pid = fg.get("pid")
-    if fg_pid and fg_pid != term.get("pid"):
-        return detect_agent_app(app)
     return None
 
 
@@ -436,21 +444,31 @@ def cmd_settle(args: list[str]) -> int:
     return 0
 
 
-def list_entries() -> list[dict]:
-    table = list_processes()
+def get_terminal(addr: str) -> dict | None:
+    try:
+        return json.loads(run_hc(["get", addr, "--json"]))
+    except Exception:
+        return None
+
+
+def list_entries_with_table() -> tuple[list[dict], dict[int, dict]]:
     raw = json.loads(run_hc(["ls", "--json"]))
     terminals = raw.get("terminals") or []
+    addrs = [
+        item["address"]
+        for item in terminals
+        if item.get("address") and item.get("state") != "exited"
+    ]
     cdir = claims_dir()
+    with ThreadPoolExecutor(max_workers=min(8, max(2, len(addrs) + 1))) as pool:
+        proc_future = pool.submit(list_processes)
+        term_futures = [pool.submit(get_terminal, addr) for addr in addrs]
+        table = proc_future.result()
+        fetched = [f.result() for f in term_futures]
+
     out: list[dict] = []
-    for item in terminals:
-        addr = item.get("address")
-        if not addr:
-            continue
-        try:
-            term = json.loads(run_hc(["get", addr, "--json"]))
-        except Exception:
-            continue
-        if term.get("state") != "live":
+    for addr, term in zip(addrs, fetched):
+        if not term or term.get("state") != "live":
             continue
         rec = read_record(term.get("labels"))
         if not rec:
@@ -479,16 +497,29 @@ def list_entries() -> list[dict]:
                 except Exception:
                     pass
         out.append(entry)
-    return out
+    return out, table
 
 
-def wait_for_idle_shell(shell_pid: int | None, target_agent: str, max_wait_s: float = 6.0) -> tuple[str, str | None]:
+def list_entries() -> list[dict]:
+    entries, _ = list_entries_with_table()
+    return entries
+
+
+def wait_for_idle_shell(
+    shell_pid: int | None,
+    target_agent: str,
+    max_wait_s: float = 6.0,
+    initial_table: dict[int, dict] | None = None,
+) -> tuple[str, str | None]:
     if not shell_pid:
         return "idle", None
     deadline = time.monotonic() + max_wait_s
+    table = initial_table
     while True:
-        table = list_processes()
+        if table is None:
+            table = list_processes()
         kids = descendants_of(table, shell_pid)
+        table = None
         if not kids:
             return "idle", None
         for kid in kids:
@@ -500,7 +531,7 @@ def wait_for_idle_shell(shell_pid: int | None, target_agent: str, max_wait_s: fl
         if time.monotonic() >= deadline:
             name = basename_word(kids[0]["argv"][0]) if kids[0].get("argv") else "child process"
             return "busy", name
-        time.sleep(0.5)
+        time.sleep(0.2)
 
 
 def acquire_lock(path: Path) -> bool:
@@ -521,8 +552,27 @@ def acquire_lock(path: Path) -> bool:
     return False
 
 
+def confirm_startup(address: str, shell_pid: int | None, target_agent: str, session: str) -> bool:
+    deadline = time.monotonic() + 35.0
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        term = get_terminal(address)
+        if not term or term.get("state") != "live":
+            continue
+        cur_rec = read_record(term.get("labels"))
+        if not cur_rec or cur_rec["session"] != session:
+            continue
+        if live_agent_from_terminal(term) == target_agent:
+            return True
+        if shell_pid:
+            table = list_processes()
+            if live_agent_in_terminal(term, table) == target_agent:
+                return True
+    return False
+
+
 def cmd_restore(address: str, session: str, retry: bool) -> dict:
-    all_entries = list_entries()
+    all_entries, initial_table = list_entries_with_table()
     entry = next((e for e in all_entries if e["address"] == address and e["rec"]["session"] == session), None)
     if not entry:
         return {"status": "skipped", "message": "Session is no longer waiting for recovery."}
@@ -572,7 +622,7 @@ def cmd_restore(address: str, session: str, retry: bool) -> dict:
             result = {"status": "skipped", "message": "Empty session had no transcript; cleared."}
             return result
 
-        shell_state, detail = wait_for_idle_shell(entry["pid"], rec["agent"])
+        shell_state, detail = wait_for_idle_shell(entry["pid"], rec["agent"], initial_table=initial_table)
         if shell_state == "already-running":
             result = {"status": "restored"}
         elif shell_state == "busy":
@@ -593,14 +643,9 @@ def cmd_restore(address: str, session: str, retry: bool) -> dict:
             run_hc(["label", address, f"revive.resumed={resumed_val}"])
             run_hc(["send", address, line], drop_terminal_id=True, timeout=90.0)
 
-            deadline = time.monotonic() + 35.0
-            while time.monotonic() < deadline:
-                time.sleep(1.0)
-                cur = next((e for e in list_entries() if e["address"] == address), None)
-                if cur and cur["state"] == "running" and cur["rec"]["session"] == session:
-                    result = {"status": "restored"}
-                    break
-            if result["status"] == "failed":
+            if confirm_startup(address, entry["pid"], rec["agent"], session):
+                result = {"status": "restored"}
+            else:
                 result["message"] = "Agent startup could not be confirmed. Check its terminal before retrying."
     except Exception as exc:
         result = {"status": "failed", "message": str(exc)}
