@@ -1,35 +1,42 @@
 # my-herdr-setting
 
-Cross-platform Herdr Desktop settings for **Windows**, **macOS**, and **Linux**, structured as a shared base plus an optional **Windows + WSL 2 (`windows-wsl`)** profile for splitting personal (`Indiv`) and company (`Work`) environments.
+Cross-platform Herdr Desktop settings for **Windows**, **macOS**, and **Linux**, structured as a shared base plus an optional **Windows + WSL 2 (`windows-wsl`)** profile for splitting local (`Home`) and remote/WSL (`Work`, plus any additional machines) environments.
 
 ## Repository layout
 
 ```text
 herdr/
-├── Install.ps1                     # Shared installer (-Profile default | windows-wsl)
-├── install.sh                      # macOS / Linux entry point (delegates to Install.ps1)
-├── app/                            # Shared cross-platform Desktop base (macOS / Linux / Windows)
-│   ├── layouts/my-main.json        # Modern Herdr Sheet layout (single-environment)
-│   ├── keys.json                   # Standard keybindings
-│   ├── settings.json               # Default fonts & appearance
+├── Install.ps1                         # Shared installer (-Profile default | windows-wsl)
+├── install.sh                          # macOS / Linux entry point (delegates to Install.ps1)
+├── app/                                # Shared cross-platform Desktop base (macOS / Linux / Windows)
+│   ├── layouts/my-main.json            # Modern Herdr Sheet layout (single-environment base)
+│   ├── keys.json                       # Standard keybindings
+│   ├── settings.json                   # Default fonts & appearance
 │   └── mods/
-│       ├── better-sidebar/         # Spaces + Agents + Git/PR status
-│       ├── agent-quota/            # Codex / Claude / Antigravity usage cards (with ⚙ picker)
-│       └── lazy-restore/           # Lazy per-space session recovery
+│       ├── better-sidebar/             # Spaces + Agents + Git/PR status (+ inert context hooks)
+│       ├── agent-quota/                # Codex / Claude / Antigravity usage cards (with ⚙ picker)
+│       └── lazy-restore/               # Lazy per-space session recovery (local + remote dispatch)
 ├── profiles/
-│   └── windows-wsl/                # Windows-only Work (WSL) / Indiv (Windows) overlay
-│       ├── Setup-Wsl.ps1           # Installs Linux hc in WSL, registers --via machine, sets up WSL quota
-│       ├── wsl/                    # Python 3 WSL collectors (no pwsh/fnm required in WSL)
-│       └── app/
-│           ├── layouts/my-main.json
-│           ├── keys.json
-│           └── mods/
-│               ├── context-bar/    # All / Indiv / Work switcher + WSL keepalive
-│               ├── context-status/ # Bottom environment pill + clickable alert pills
-│               ├── my-toast/       # Context-tagged notifications + unfocused Windows toast
-│               └── agent-quota/mod.json
-└── tests/                          # Automated unit & installer fixture tests
+│   └── windows-wsl/                    # Windows + WSL 2 multi-context overlay
+│       ├── Setup-Wsl.ps1               # Installs WSL hc, registers machine, deploys WSL Python scripts
+│       ├── overlay.json                # Declarative keys.json & my-main.json patch applied by Install.ps1
+│       ├── wsl/                        # Python 3 stdlib scripts (no pwsh/fnm required inside WSL)
+│       │   ├── claude-statusline.py    # WSL Claude Code quota collector
+│       │   ├── codex-quota.py          # WSL Codex quota collector
+│       │   ├── revive-wsl.py           # WSL lazy-restore engine (hook / settle / list / restore)
+│       │   └── configure-wsl.py        # Idempotent WSL statusLine & Claude/Codex hook patcher
+│       └── app/mods/
+│           ├── agent-quota/mod.json    # Multi-context default provider map (local + wsl)
+│           ├── context-bar/            # All / Home / Work (+ custom machine) switcher + WSL keepalive
+│           ├── context-status/         # Bottom environment pill + clickable alert pills
+│           └── my-toast/               # Context-tagged toasts + Windows desktop notification (toast.ps1)
+└── tests/                              # Automated unit & installer fixture tests
 ```
+
+## Runtime split (Node/pwsh on host, Python 3 stdlib in WSL)
+
+- **Host (Windows / macOS / Linux)**: Herdr Desktop mods use JavaScript, local `lazy-restore` runs on Node.js 20+ (reusing vendored `herdr-revive` ESM), and `Install.ps1` / host collectors use PowerShell 7 (`pwsh`). Windows desktop toast notifications use built-in Windows PowerShell 5.1 (`toast.ps1`) because `.NET 5+`/`pwsh` dropped WinRT `ContentType=WindowsRuntime`.
+- **WSL (`Ubuntu`)**: Non-interactive shells invoked via `hc exec --on wsl` or agent hooks do not load interactive version managers (`fnm`/`nvm`) and do not have `pwsh`, whereas `/usr/bin/python3` is always available with stdlib only. All WSL scripts therefore use zero-dependency Python 3.
 
 ## Prerequisites
 
@@ -56,9 +63,9 @@ If a tool lives in `~/.local/bin` or a version manager, add it to PATH before la
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./herdr/Install.ps1
 ```
 
-### Windows — Work (WSL) / Indiv (Windows) profile
+### Windows — Multi-context (`Home` Windows + `Work` WSL) profile
 
-Installs the shared base, overlays `herdr/profiles/windows-wsl/`, installs Linux `herdr-core` (`hc`) inside WSL if missing, registers the WSL distro via `hc machine add --via`, installs the WSL Python 3 quota collectors, and wraps WSL `~/.claude/settings.json` `statusLine` (preserving an existing HUD such as `claude-hud`):
+Installs the shared base, applies `herdr/profiles/windows-wsl/overlay.json` and overlay mods, installs Linux `herdr-core` (`hc`) inside WSL if missing, registers the WSL distro via `hc machine add --via`, deploys the WSL Python 3 quota collectors and lazy-restore engine, and configures WSL Claude `statusLine` and Claude/Codex revive hooks (preserving existing HUD commands and hooks):
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./herdr/Install.ps1 -Profile windows-wsl
@@ -85,10 +92,10 @@ By default the installer preserves any existing Claude Code status line alongsid
 
 ## Multi-context UI & alerts (`windows-wsl` profile)
 
-Contexts are defined as an extensible list in `herdr/profiles/windows-wsl/app/mods/context-bar/mod.json` (default: **`Home`** for local Windows + **`Work`** for WSL), and any additional Herdr machines you add automatically appear too:
+Contexts are defined as an extensible list in `herdr/profiles/windows-wsl/app/mods/context-bar/mod.json` (default: **`Home`** for local Windows + **`Work`** for WSL), and any additional Herdr machines you connect automatically appear too:
 
 - **Edit name & color in the UI**: Right-click or double-click any tab (`All`, `Home`, `Work`, ...) in the top switcher to rename it or change its accent color (saved in `localStorage`; leave name blank to restore the default).
-- **Add contexts in the UI**: Click **`+`** on the right of the switcher to add a new context bound to a local or remote/WSL machine (with custom name & color, and a `Remove` button when editing custom contexts).
+- **Add contexts in the UI**: Click **`+`** on the right of the switcher to bind an unbound machine to a custom context (or jump directly to `+ Add Machine` when all connected machines already have a tab).
 - **Shortcuts**:
   - `Alt+W`: Cycle through contexts
   - `Alt+Shift+A`: Switch to `All`
@@ -101,15 +108,15 @@ Contexts are defined as an extensible list in `herdr/profiles/windows-wsl/app/mo
 1. Open `my-main` and look immediately above Settings for the usage cards. Each shows the plan and percentage **used** for the 5-hour and weekly windows reported by the provider.
 2. Click the **`⚙`** button on the right of the usage header to toggle which providers (`Codex`, `Claude`, `Antigravity`) are shown and polled.
    - In the `default` profile (macOS / Linux / standard Windows), the menu controls your single local environment.
-   - In the `windows-wsl` profile, you can toggle `Indiv · Win` and `Work · WSL` independently (default `indiv: ["codex", "claude", "antigravity"]`, `work: ["claude"]`) and peek between `Win` / `WSL` tabs at any time.
+   - In the `windows-wsl` profile, you can toggle each context independently (default `local: ["codex", "claude", "antigravity"]`, `wsl: ["claude"]`) and peek between context tabs at any time.
    - Selections persist in `localStorage` and can be reset via `Reset to defaults` (which restores `mod.json`'s `settings.providers`).
 3. Refresh cadence: Codex refreshes every 60 seconds via `account/rateLimits/read`; Claude Code and Antigravity CLI update within 10 seconds of a response. Expired windows show `No data` until a fresh reading arrives. Amber begins at 75% used and red begins at 90%.
 
 ## Lazy Desktop session recovery
 
-The installer merges SessionStart and SessionEnd hooks into Claude Code settings and Codex hooks, merges `revive` SessionStart and Stop hooks into Antigravity CLI's global `hooks.json`, and configures the Desktop's Codex menu launcher with `--no-daemon --enable hooks`. After a reboot or lost core, `my-main` resumes recorded conversations only in the selected space, one at a time, deferring remaining tabs when you switch spaces. Before sending any resume command, the restore helper checks the shell's live child processes so it never types a resume command into an agent that is already starting or running.
+The installer merges `SessionStart` and `SessionEnd` hooks into Claude Code settings and Codex hooks, merges `revive` `SessionStart` and `Stop` hooks into Antigravity CLI's global `hooks.json`, and configures the Desktop's Codex menu launcher with `--no-daemon --enable hooks`. After a reboot or lost core, `my-main` resumes recorded conversations only in the selected space (prioritizing the focused pane first, one at a time, deferring remaining tabs when you switch spaces, and skipping helper spawns completely when all recorded agents in the space are already running). Before sending any resume command, the restore helper checks the shell's live child processes so it never types a resume command into an agent that is already starting or running.
 
-With `-Profile windows-wsl`, `Setup-Wsl.ps1` also installs a Python 3 lazy-restore engine (`~/.config/herdr-wsl-revive/revive-wsl.py`) and merges `SessionStart`/`SessionEnd` hooks into WSL `~/.claude/settings.json` and `~/.codex/hooks.json` (preserving existing hooks) so WSL spaces recover lazily on space selection too.
+With `-Profile windows-wsl`, `Setup-Wsl.ps1` deploys `~/.config/herdr-wsl-revive/revive-wsl.py` and runs `configure-wsl.py` to merge `SessionStart`/`SessionEnd` hooks into WSL `~/.claude/settings.json` and `~/.codex/hooks.json` (preserving existing hooks) using the same `revive.*` label schema as the local Revive engine.
 
 Recovery on the local host uses a pinned [Revive engine](https://github.com/dmazlum/herdr-revive), with provenance and local changes documented under `herdr/app/mods/lazy-restore/vendor/UPSTREAM.md`.
 
@@ -130,4 +137,4 @@ The installer backs up replaced files under `backups/my-setting-*` inside the He
 node --test herdr/tests/agent-quota.test.mjs herdr/tests/wsl-context.test.mjs herdr/tests/lazy-restore.test.mjs
 ```
 
-Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods) with its upstream license and notices preserved.
+Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods) with its upstream license, notices, and local modifications documented in `herdr/app/mods/better-sidebar/UPSTREAM.md`.

@@ -53,20 +53,84 @@ function Collect-Tree($SourceDir) {
         $_.Name -notin @('jsconfig.json', 'gpui-kit.d.ts', 'herdr.d.ts')
     } | ForEach-Object {
         $relative = ([IO.Path]::GetRelativePath($SourceDir, $_.FullName)) -replace '\\', '/'
-        $staged[$relative] = $_.FullName
+        $staged[$relative] = [IO.File]::ReadAllBytes($_.FullName)
+    }
+}
+
+function Apply-ProfileOverlay($OverlayPath) {
+    if (-not (Test-Path -LiteralPath $OverlayPath)) { return }
+    $overlay = [System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($OverlayPath))
+    $jsonOpts = [System.Text.Json.JsonSerializerOptions]::new()
+    $jsonOpts.WriteIndented = $true
+    $jsonOpts.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+
+    if ($overlay['keys'] -and $staged.Contains('keys.json')) {
+        $keysNode = [System.Text.Json.Nodes.JsonNode]::Parse($utf8.GetString($staged['keys.json']))
+        foreach ($section in $overlay['keys'].AsObject()) {
+            $targetSection = $keysNode[$section.Key]
+            if (-not $targetSection) {
+                $targetSection = [System.Text.Json.Nodes.JsonObject]::new()
+                $keysNode[$section.Key] = $targetSection
+            }
+            foreach ($binding in $section.Value.AsObject()) {
+                $targetSection[$binding.Key] = $binding.Value.DeepClone()
+            }
+        }
+        $staged['keys.json'] = $utf8.GetBytes(($keysNode.ToJsonString($jsonOpts)) + "`n")
+    }
+
+    if ($overlay['layout'] -and $staged.Contains('layouts/my-main.json')) {
+        $layoutPatch = $overlay['layout']
+        $layoutNode = [System.Text.Json.Nodes.JsonNode]::Parse($utf8.GetString($staged['layouts/my-main.json']))
+        if ($layoutPatch['toast']) {
+            $layoutNode['toast'] = $layoutPatch['toast'].DeepClone()
+        }
+        if ($layoutPatch['sidebarBlock']) {
+            $sidebar = $layoutNode['children'].AsArray() | Where-Object { [string]$_['id'] -eq 'sidebar' } | Select-Object -First 1
+            if ($sidebar) {
+                $children = $sidebar['children'].AsArray()
+                $afterId = [string]$layoutPatch['insertInSidebarAfter']
+                $afterIdx = -1
+                for ($i = 0; $i -lt $children.Count; $i++) {
+                    if ([string]$children[$i]['id'] -eq $afterId) { $afterIdx = $i; break }
+                }
+                $block = $layoutPatch['sidebarBlock'].DeepClone()
+                if ($afterIdx -ge 0) { $children.Insert($afterIdx + 1, $block) } else { $children.Insert(0, $block) }
+            }
+        }
+        if ($layoutPatch['workBlock']) {
+            $work = $layoutNode['children'].AsArray() | Where-Object { [string]$_['id'] -eq 'work' } | Select-Object -First 1
+            if ($work) {
+                $children = $work['children'].AsArray()
+                $replaceId = [string]$layoutPatch['replaceInWork']
+                $block = $layoutPatch['workBlock'].DeepClone()
+                $replaced = $false
+                for ($i = 0; $i -lt $children.Count; $i++) {
+                    if ([string]$children[$i]['id'] -eq $replaceId) {
+                        $children[$i] = $block
+                        $replaced = $true
+                        break
+                    }
+                }
+                if (-not $replaced) { $children.Add($block) }
+            }
+        }
+        $staged['layouts/my-main.json'] = $utf8.GetBytes(($layoutNode.ToJsonString($jsonOpts)) + "`n")
     }
 }
 
 Collect-Tree (Join-Path $PSScriptRoot 'app')
 if ($Profile -ne 'default') {
-    $profileApp = Join-Path $PSScriptRoot "profiles/$Profile/app"
+    $profileRoot = Join-Path $PSScriptRoot "profiles/$Profile"
+    $profileApp = Join-Path $profileRoot 'app'
     if (-not (Test-Path -LiteralPath $profileApp)) {
         throw "Unknown profile '$Profile': missing $profileApp"
     }
     Collect-Tree $profileApp
+    Apply-ProfileOverlay (Join-Path $profileRoot 'overlay.json')
 }
 foreach ($entry in $staged.GetEnumerator()) {
-    Install-File (Join-Path $app $entry.Key) "app/$($entry.Key)" ([IO.File]::ReadAllBytes($entry.Value))
+    Install-File (Join-Path $app $entry.Key) "app/$($entry.Key)" $entry.Value
 }
 
 $settingsPath = Join-Path $claude 'settings.json'

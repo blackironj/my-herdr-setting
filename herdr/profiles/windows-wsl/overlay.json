@@ -1,0 +1,39 @@
+{
+  "keys": {
+    "global": {
+      "alt-w": "context-bar.cycle",
+      "alt-shift-a": "context-bar.all",
+      "alt-shift-1": "context-bar.select-1",
+      "alt-shift-2": "context-bar.select-2",
+      "alt-shift-3": "context-bar.select-3",
+      "alt-shift-i": "context-bar.select-1",
+      "alt-shift-w": "context-bar.select-2",
+      "ctrl-shift-m": "context-bar.new-remote-space"
+    }
+  },
+  "layout": {
+    "toast": "my-toast",
+    "insertInSidebarAfter": "brand",
+    "sidebarBlock": {
+      "id": "context-bar",
+      "type": "block",
+      "content": {
+        "mod": "context-bar"
+      },
+      "size": {
+        "px": 36
+      }
+    },
+    "replaceInWork": "work-bottom",
+    "workBlock": {
+      "id": "status",
+      "type": "block",
+      "size": {
+        "px": 28
+      },
+      "content": {
+        "mod": "context-status"
+      }
+    }
+  }
+}

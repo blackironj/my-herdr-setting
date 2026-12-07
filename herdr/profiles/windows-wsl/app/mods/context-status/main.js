@@ -1,9 +1,9 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, keys, run, setShared, shared, spaces, theme, window } from "herdr";
+import { agents, checking, keys, run, setShared, shared, spaces, theme, window } from "herdr";
 
 const FALLBACK_CONTEXTS = [
-  { id: "local", label: "Indiv", sub: "Win", machine: null, color: "#60a5fa" },
+  { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
   { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
 ];
 
@@ -52,6 +52,7 @@ function jumpToAgent(agent, ctx) {
 
 export default class ContextStatus extends View {
   init(_props, cx) {
+    if (checking()) return;
     cx.timer.every(15_000, (cx) => cx.notify());
   }
 

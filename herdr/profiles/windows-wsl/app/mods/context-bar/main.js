@@ -138,20 +138,14 @@ class ContextDialog {
   }
 
   availableMachines() {
-    const list = [{ name: null, label: "Local (This PC)" }];
+    const bound = new Set((shared("my.contexts")?.items ?? []).map((c) => c.machine ?? null));
+    const list = [];
+    if (!bound.has(null)) list.push({ name: null, label: "Local (This PC)" });
     const seen = new Set([null]);
     for (const m of machines()) {
-      if (!m?.name || seen.has(m.name)) continue;
+      if (!m?.name || seen.has(m.name) || bound.has(m.name)) continue;
       seen.add(m.name);
       list.push({ name: m.name, label: m.name });
-    }
-    const existing = shared("my.contexts")?.items ?? [];
-    for (const c of existing) {
-      const m = c.machine ?? null;
-      if (!seen.has(m)) {
-        seen.add(m);
-        list.push({ name: m, label: m });
-      }
     }
     return list;
   }
@@ -163,6 +157,8 @@ class ContextDialog {
 
     if (this.mode === "add") {
       if (!trimmed) return;
+      const unbound = this.availableMachines();
+      if (!unbound.some((m) => (m.name ?? null) === (this.machine ?? null))) return;
       const custom = readJsonStorage(CUSTOM_KEY, []);
       const usedIds = new Set([...(existing.items ?? []).map((i) => i.id), ...custom.map((i) => i.id)]);
       let id = slugify(trimmed, `ctx-${Date.now()}`);
@@ -330,6 +326,8 @@ class ContextDialog {
     const p = props() ?? {};
     const isAll = this.spec.id === "__all__";
     const isAdd = this.mode === "add";
+    const unbound = isAdd ? this.availableMachines() : [];
+    const noUnbound = isAdd && unbound.length === 0;
     const button = (id, text, primary, action, danger = false) =>
       h_flex()
         .id(id)
@@ -347,6 +345,50 @@ class ContextDialog {
         .hover((s) => s.opacity(0.88))
         .on_click(action)
         .child(text);
+
+    if (noUnbound) {
+      return v_flex()
+        .id("context-edit-dialog")
+        .track_focus(this.handle)
+        .on_key_down((e, cx) => {
+          if (e.key === "escape") {
+            closeOverlay(p.overlay);
+            cx.stop_propagation();
+          }
+        })
+        .w_full()
+        .min_h(0)
+        .p(16)
+        .bg(t.popover)
+        .text_color(t.foreground)
+        .child(
+          h_flex()
+            .items_center()
+            .child(div().flex_1().text_size(14.5).font_semibold().child("Add context"))
+            .child(div().text_size(11).text_color(t.dim).child("Esc")),
+        )
+        .child(
+          div()
+            .pt(12)
+            .text_size(12)
+            .text_color(t.muted)
+            .child("Every connected machine already has a context tab. Add another machine first to create a new context."),
+        )
+        .child(
+          h_flex()
+            .pt(18)
+            .gap(8)
+            .items_center()
+            .child(div().flex_1())
+            .child(button("ctx-dlg-cancel", "Close", false, () => closeOverlay(p.overlay)))
+            .child(
+              button("ctx-dlg-add-machine", "+ Add Machine", true, () => {
+                closeOverlay(p.overlay);
+                run("mod.open", { name: "machine-add" });
+              }),
+            ),
+        );
+    }
 
     return v_flex()
       .id("context-edit-dialog")
@@ -439,6 +481,11 @@ export default class ContextBar extends View {
     const currentCtx = shared("my.context");
     if (!currentCtx) {
       const migrated = savedCtx === "indiv" ? "local" : savedCtx === "work" ? "wsl" : savedCtx;
+      if (migrated && migrated !== savedCtx) {
+        try {
+          localStorage.setItem(ACTIVE_KEY, migrated);
+        } catch {}
+      }
       setShared("my.context", migrated || "all");
     }
 
@@ -460,15 +507,13 @@ export default class ContextBar extends View {
         const cmd = await nextCommand();
         const items = this.resolvedItems();
         if (cmd === "all") this.selectContext("all", cx);
-        else if (cmd === "toggle" || cmd === "cycle") this.cycleContext(cx);
-        else if (cmd === "indiv" || cmd === "select-1") this.selectByIndex(0, cx);
-        else if (cmd === "work" || cmd === "select-2") this.selectByIndex(1, cx);
+        else if (cmd === "cycle") this.cycleContext(cx);
         else if (cmd.startsWith("select-")) {
           const idx = Number(cmd.slice(7)) - 1;
           if (Number.isInteger(idx) && idx >= 0) this.selectByIndex(idx, cx);
-        } else if (cmd === "new-wsl-space" || cmd === "new-remote-space") {
+        } else if (cmd === "new-remote-space") {
           this.newRemoteSpace();
-        } else if (cmd === "new-win-space" || cmd === "new-local-space") {
+        } else if (cmd === "new-local-space") {
           this.newLocalSpace();
         } else if (cmd === "add") {
           this.openAddDialog();
@@ -584,15 +629,6 @@ export default class ContextBar extends View {
     if (serialized !== this.lastPublished) {
       this.lastPublished = serialized;
       setShared("my.contexts", payload);
-      const primaryWsl =
-        items.find((item) => item.machine === this.wslMeta.machine) ?? items.find((item) => item.machine);
-      if (primaryWsl) {
-        setShared("my.wsl", {
-          machine: primaryWsl.machine,
-          distro: primaryWsl.distro,
-          wslHome: primaryWsl.home,
-        });
-      }
     }
     const active = this.activeId(items);
     if (active !== shared("my.context")) {
@@ -603,8 +639,6 @@ export default class ContextBar extends View {
   activeId(items = this.resolvedItems()) {
     const raw = shared("my.context");
     if (raw === "all") return "all";
-    if (raw === "indiv") return items.find((c) => !c.machine)?.id ?? "all";
-    if (raw === "work") return items.find((c) => Boolean(c.machine))?.id ?? "all";
     if (items.some((c) => c.id === raw)) return raw;
     return "all";
   }

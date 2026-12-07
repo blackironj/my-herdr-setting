@@ -15,6 +15,9 @@ const wslCollector = fileURLToPath(
 const wslRevive = fileURLToPath(
   new URL("../profiles/windows-wsl/wsl/revive-wsl.py", import.meta.url),
 );
+const wslConfigure = fileURLToPath(
+  new URL("../profiles/windows-wsl/wsl/configure-wsl.py", import.meta.url),
+);
 const quotaMod = fileURLToPath(new URL("../app/mods/agent-quota/main.js", import.meta.url));
 const contextHelper = fileURLToPath(
   new URL("../app/mods/better-sidebar/views/context.js", import.meta.url),
@@ -270,6 +273,12 @@ test("Install.ps1 separates default cross-platform base from windows-wsl profile
     const footerIdx = wslSidebar.children.findIndex((n) => n.id === "sidebar-footer");
     assert.equal(quotaIdx + 1, footerIdx);
     assert.equal(wslSidebar.children.some((n) => n.id === "context-bar"), true);
+    const wslWork = wslLayout.children.find((n) => n.id === "work");
+    assert.equal(wslWork.children.some((n) => n.id === "status" && n.content?.mod === "context-status"), true);
+    const wslKeys = JSON.parse(readFileSync(join(wslHome, "keys.json"), "utf8"));
+    assert.equal(wslKeys.global["alt-w"], "context-bar.cycle");
+    assert.equal(wslKeys.global["ctrl-+"], "app.zoom_in");
+    assert.equal(existsSync(join(wslHome, "mods/my-toast/toast.ps1")), true);
     const wslQuotaMod = JSON.parse(readFileSync(join(wslHome, "mods/agent-quota/mod.json"), "utf8"));
     assert.deepEqual(wslQuotaMod.settings.providers.wsl, ["claude"]);
 
@@ -377,9 +386,10 @@ rec = mod.read_record({
 assert rec["agent"] == "claude"
 assert mod.state_of(rec, "claude", 200, "Tue Jan 2 00:00:00 2026") == "running"
 assert mod.state_of(rec, None, 200, "Tue Jan 2 00:00:00 2026") == "lost"
-assert mod.state_of(rec, None, 100, "Mon Jan 1 00:00:00 2026") == "ended"
-resumed_rec = {**rec, "resumed": {"pid": 200, "since": "Tue Jan 2 00:00:00 2026"}}
-assert mod.state_of(resumed_rec, None, 200, "Tue Jan 2 00:00:00 2026") == "resumed"
+assert mod.state_of(rec, None, 100, "Tue Jan 2 00:00:00 2026") == "lost"
+assert mod.state_of(rec, None, 100, "Mon Jan 1 00:00:00 2026") == "interrupted"
+failed_rec = {**rec, "failed": 1700000000000}
+assert mod.state_of(failed_rec, None, 200, "Tue Jan 2 00:00:00 2026") == "failed"
 
 # Descendant agent detection prevents typing resume command into an already-booting claude process.
 table = {
@@ -394,4 +404,46 @@ print("REVIVE_WSL_OK")
 `;
   const out = execFileSync(pythonBin, ["-c", checkScript], { encoding: "utf8" });
   assert.match(out, /REVIVE_WSL_OK/);
+});
+
+test("WSL configure-wsl.py patches statusLine and Claude/Codex hooks idempotently", (t) => {
+  let pythonBin = null;
+  for (const candidate of ["python3", "python"]) {
+    try {
+      execFileSync(candidate, ["--version"], { stdio: "ignore" });
+      pythonBin = candidate;
+      break;
+    } catch {}
+  }
+  if (!pythonBin) {
+    t.skip("python not available on host PATH");
+    return;
+  }
+  const scratch = mkdtempSync(join(tmpdir(), "herdr-wsl-cfg-"));
+  const claudeDir = join(scratch, "claude");
+  const codexDir = join(scratch, "codex");
+  try {
+    const env = {
+      ...process.env,
+      CLAUDE_CONFIG_DIR: claudeDir,
+      CODEX_HOME: codexDir,
+      HERDR_WSL_QUOTA_COLLECTOR: "/home/dev/.config/herdr-wsl-quota/claude-statusline.py",
+      HERDR_WSL_REVIVE_SCRIPT: "/home/dev/.config/herdr-wsl-revive/revive-wsl.py",
+    };
+    execFileSync(pythonBin, [wslConfigure], { env, encoding: "utf8" });
+    const claudeFirst = readFileSync(join(claudeDir, "settings.json"), "utf8");
+    const codexFirst = readFileSync(join(codexDir, "hooks.json"), "utf8");
+    const claudeJson = JSON.parse(claudeFirst);
+    const codexJson = JSON.parse(codexFirst);
+    assert.match(claudeJson.statusLine.command, /claude-statusline\.py/);
+    assert.match(claudeJson.hooks.SessionStart[0].hooks[0].command, /revive-wsl\.py.*--agent claude/);
+    assert.match(codexJson.hooks.SessionStart[0].hooks[0].command, /revive-wsl\.py.*--agent codex/);
+
+    // Re-running must be idempotent with zero changes.
+    execFileSync(pythonBin, [wslConfigure], { env, encoding: "utf8" });
+    assert.equal(readFileSync(join(claudeDir, "settings.json"), "utf8"), claudeFirst);
+    assert.equal(readFileSync(join(codexDir, "hooks.json"), "utf8"), codexFirst);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

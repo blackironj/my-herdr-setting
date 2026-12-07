@@ -2,6 +2,7 @@ import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
   agents,
+  appHome,
   checking,
   closeOverlay,
   exec,
@@ -22,7 +23,7 @@ const LEVEL_META = {
 };
 
 const FALLBACK_CONTEXTS = [
-  { id: "local", label: "Indiv", sub: "Win", machine: null, color: "#60a5fa" },
+  { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
   { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
 ];
 
@@ -64,31 +65,27 @@ function detectContext(p) {
   return null;
 }
 
-function escapeXml(text) {
-  return String(text ?? "")
-    .replace(/[\r\n]+/g, " ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
 function sendWindowsToast(title, body) {
   if (checking() || window()?.platform !== "windows" || window()?.active !== false) return;
-  const safeTitle = escapeXml(title).slice(0, 120);
-  const safeBody = escapeXml(body).slice(0, 200);
-  const script = [
-    "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null",
-    "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null",
-    "$xml = [Windows.Data.Xml.Dom.XmlDocument]::new()",
-    `$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>${safeTitle}</text><text>${safeBody}</text></binding></visual></toast>')`,
-    "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)",
-    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Herdr').Show($toast)",
-  ].join("; ");
-  exec("pwsh", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script], {
-    timeout: 5000,
-  }).catch(() => {});
+  const safeTitle = String(title ?? "Herdr").replace(/[\r\n]+/g, " ").slice(0, 120);
+  const safeBody = String(body ?? "").replace(/[\r\n]+/g, " ").slice(0, 200);
+  // Windows PowerShell 5.1 supports WinRT ContentType=WindowsRuntime natively (.NET 5+/pwsh removed it).
+  exec(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-WindowStyle",
+      "Hidden",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      `${appHome()}/mods/my-toast/toast.ps1`,
+      safeTitle,
+      safeBody,
+    ],
+    { timeout: 5000 },
+  ).catch(() => {});
 }
 
 export default class MyToast extends View {
