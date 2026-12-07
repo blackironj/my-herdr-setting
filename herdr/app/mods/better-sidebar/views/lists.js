@@ -1,11 +1,13 @@
 // Spaces and agents in one block. Combined (the default): tabs for Spaces, with
 // each space's tabs and agents under it, and Agents. With `combined: false` in the settings: the
 // two lists one above the other, as two blocks of this mod would draw them.
+import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, theme, setAgentOrder } from "herdr";
+import { agents, focused, spaces, theme, setAgentOrder } from "herdr";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
 import { TEXT, Badge, Rail } from "./ui.js";
+import { ENV_COLORS, activeContext, agentMachineOf, hasSplitContext, jumpToAgentWithContext } from "./context.js";
 
 const TABS = ["spaces", "agents"];
 
@@ -51,6 +53,8 @@ export class Lists {
         .child(v_flex().flex_1().min_h(0).child(this.agents.render()));
 
     const view = this.agents.readView();
+    const attention = this.attentionStrip(t);
+    if (attention) root.child(attention);
     root.child(this.tabBar(t, view));
     if (this.tab !== "spaces") return root.child(this.agents.render({ view, heading: false }));
 
@@ -92,6 +96,85 @@ export class Lists {
     const body = this.spaces.body(t, false);
     setAgentOrder(order);
     return root.child(body);
+  }
+
+  // Compact alert strip: active only in split mode (Work/Indiv), surfacing blocked agents and cross-context done agents.
+  attentionStrip(t) {
+    if (!hasSplitContext()) return null;
+    const ctx = activeContext();
+    const spaceById = new Map(spaces().map((s) => [s.id, s]));
+    const urgent = agents()
+      .filter((a) => {
+        if (a.status === "blocked") return true;
+        if (a.status !== "done") return false;
+        const isWork = Boolean(agentMachineOf(a, spaceById));
+        return (ctx === "work" && !isWork) || (ctx === "indiv" && isWork);
+      })
+      .sort((a, b) => (b.status === "blocked") - (a.status === "blocked") || b.seq - a.seq);
+    if (!urgent.length) return null;
+
+    const item = (a) => {
+      const blocked = a.status === "blocked";
+      const isWork = Boolean(agentMachineOf(a, spaceById));
+      const env = isWork ? ENV_COLORS.work : ENV_COLORS.indiv;
+      const statusColor = blocked ? t.blocked : t.done;
+      const name = a.space_name || a.tab_name || a.title || a.address;
+      return h_flex()
+        .id(`attn-${a.address}`)
+        .w_full()
+        .h(28)
+        .px(8)
+        .gap(6)
+        .items_center()
+        .rounded(7)
+        .bg(t.surface)
+        .cursor_pointer()
+        .tooltip(`${blocked ? "Needs you" : "Done"} · ${env.label} · ${name}\nClick to jump`)
+        .hover((s) => s.bg(t.hover))
+        .on_click(() => jumpToAgentWithContext(a, isWork))
+        .child(div().size(6).rounded(3).flex_none().bg(env.accent))
+        .child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_size(TEXT.small)
+            .text_color(t.foreground)
+            .child(name),
+        )
+        .child(
+          div()
+            .flex_none()
+            .px(6)
+            .h(18)
+            .rounded(5)
+            .bg(`${statusColor}26`)
+            .text_size(TEXT.avatar)
+            .font_semibold()
+            .text_color(statusColor)
+            .flex()
+            .items_center()
+            .child(blocked ? "Needs you" : "Done"),
+        );
+    };
+
+    return v_flex()
+      .id("better-sidebar-attention")
+      .flex_none()
+      .px(8)
+      .pt(4)
+      .pb(4)
+      .gap(4)
+      .children(urgent.slice(0, 3).map(item))
+      .when(urgent.length > 3, (el) =>
+        el.child(
+          div()
+            .px(4)
+            .text_size(TEXT.badge)
+            .text_color(t.dim)
+            .child(`+${urgent.length - 3} more`),
+        ),
+      );
   }
 
   // Tabs side by side from the left, the picked one filled.

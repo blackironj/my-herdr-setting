@@ -1,7 +1,20 @@
 [CmdletBinding()]
-param([switch]$WithoutClaudeHud)
+param(
+    [ValidateSet('default', 'windows-wsl')]
+    [string]$Profile = 'default',
+    [switch]$WithoutClaudeHud,
+    [switch]$WithWsl,
+    [switch]$SkipWslSetup,
+    [string]$WslDistro = 'Ubuntu',
+    [string]$WslMachine = 'wsl'
+)
 
 $ErrorActionPreference = 'Stop'
+
+if ($WithWsl) { $Profile = 'windows-wsl' }
+if ($Profile -eq 'windows-wsl' -and -not $IsWindows) {
+    throw "The 'windows-wsl' profile is only supported on Windows."
+}
 
 $app = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME }
     elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'herdr-app' }
@@ -33,12 +46,27 @@ function Install-File($Destination, $BackupName, $Content) {
     [IO.File]::WriteAllBytes($Destination, $Content)
 }
 
-$appSource = Join-Path $PSScriptRoot 'app'
-Get-ChildItem -LiteralPath $appSource -File -Recurse | Where-Object {
-    $_.Name -notin @('jsconfig.json', 'gpui-kit.d.ts', 'herdr.d.ts')
-} | ForEach-Object {
-    $relative = [IO.Path]::GetRelativePath($appSource, $_.FullName)
-    Install-File (Join-Path $app $relative) "app/$relative" ([IO.File]::ReadAllBytes($_.FullName))
+$staged = [ordered]@{}
+function Collect-Tree($SourceDir) {
+    if (-not (Test-Path -LiteralPath $SourceDir)) { return }
+    Get-ChildItem -LiteralPath $SourceDir -File -Recurse | Where-Object {
+        $_.Name -notin @('jsconfig.json', 'gpui-kit.d.ts', 'herdr.d.ts')
+    } | ForEach-Object {
+        $relative = ([IO.Path]::GetRelativePath($SourceDir, $_.FullName)) -replace '\\', '/'
+        $staged[$relative] = $_.FullName
+    }
+}
+
+Collect-Tree (Join-Path $PSScriptRoot 'app')
+if ($Profile -ne 'default') {
+    $profileApp = Join-Path $PSScriptRoot "profiles/$Profile/app"
+    if (-not (Test-Path -LiteralPath $profileApp)) {
+        throw "Unknown profile '$Profile': missing $profileApp"
+    }
+    Collect-Tree $profileApp
+}
+foreach ($entry in $staged.GetEnumerator()) {
+    Install-File (Join-Path $app $entry.Key) "app/$($entry.Key)" ([IO.File]::ReadAllBytes($entry.Value))
 }
 
 $settingsPath = Join-Path $claude 'settings.json'
@@ -153,9 +181,16 @@ foreach ($target in @(
 $exe = Get-Command herdr-app -CommandType Application -ErrorAction SilentlyContinue
 $appExe = if ($exe) { $exe.Source }
     elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Programs/herdr-app/herdr-app.exe' }
+    elseif ($IsMacOS) { '/Applications/Herdr.app/Contents/MacOS/herdr-app' }
     else { Join-Path $HOME '.local/bin/herdr-app' }
 if (Test-Path -LiteralPath $appExe) {
     & $appExe do layout.switch --name my-main | Out-Host
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Open Herdr and select my-main to activate the layout.' }
+}
+if ($Profile -eq 'windows-wsl' -and -not $SkipWslSetup) {
+    $wslSetup = Join-Path $PSScriptRoot 'profiles/windows-wsl/Setup-Wsl.ps1'
+    $wslParams = @{ Distro = $WslDistro; Machine = $WslMachine }
+    if ($WithoutClaudeHud) { $wslParams.WithoutClaudeHud = $true }
+    & $wslSetup @wslParams
 }
 if (Test-Path -LiteralPath $backup) { Write-Output "Backup: $backup" }

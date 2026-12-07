@@ -22,6 +22,7 @@ import { findNode } from "./find-node.js";
 import { loadSettings } from "../settings.js";
 import { DEFAULT_SETTINGS } from "../defaults.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
+import { ENV_COLORS, activeContext, agentMachineOf, hasSplitContext, matchesContext } from "./context.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -401,10 +402,13 @@ export class Agents {
     const sort = sortOf();
     const all = terminals();
     const now = Date.now();
-    const unordered = agents();
-    this.listed = new Map(unordered.map((a) => [a.address, a.status]));
-    this.track(unordered, now);
-    this.hold(unordered);
+    const ctx = activeContext();
+    const spaceById = new Map(spaces().map((s) => [s.id, s]));
+    const rawAgents = agents();
+    const unordered = rawAgents.filter((a) => matchesContext(agentMachineOf(a, spaceById), ctx));
+    this.listed = new Map(rawAgents.map((a) => [a.address, a.status]));
+    this.track(rawAgents, now);
+    this.hold(rawAgents);
     this.prunePins(all);
 
     const byPriority = sort.id === "priority";
@@ -576,8 +580,10 @@ export class Agents {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
-    // An agent on another machine (`vps/t7`) says which.
+    // An agent on another machine (`wsl/t7`) says which; in All view tag both Work and Indiv.
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+    const showEnvTag = !view.nested && hasSplitContext() && activeContext() === "all";
+    const envStyle = machine ? ENV_COLORS.work : ENV_COLORS.indiv;
     return h_flex()
       .id(`ag-${a.address}`)
       .px(8)
@@ -597,7 +603,21 @@ export class Agents {
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
       .child(this.agentName(a, view, t))
-      .when(Boolean(machine), (el) =>
+      .when(showEnvTag, (el) =>
+        el.child(
+          div()
+            .flex_none()
+            .px(4)
+            .py(1)
+            .rounded(4)
+            .bg(envStyle.bg)
+            .text_size(9.5)
+            .font_bold()
+            .text_color(envStyle.accent)
+            .child(envStyle.label),
+        ),
+      )
+      .when(!showEnvTag && Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
