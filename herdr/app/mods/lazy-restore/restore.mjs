@@ -9,9 +9,76 @@ const run = promisify(execFile);
 const folder = dirname(fileURLToPath(import.meta.url));
 const engine = join(folder, "vendor/revive.mjs");
 const claims = join(folder, "../../data/lazy-restore");
+const IS_WIN = process.platform === "win32";
+const IGNORED_WIN_CHILDREN = new Set(["conhost.exe", "openconsole.exe", "csrss.exe", "cmd.exe"]);
+const AGENT_HINTS = {
+  claude: /\bclaude(?:\.exe)?\b/i,
+  codex: /\bcodex(?:\.exe)?\b/i,
+  agy: /\b(?:agy|antigravity)(?:\.exe)?\b/i,
+};
 
 function ownerAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+async function listChildProcesses(parentPid) {
+  if (!Number.isInteger(parentPid) || parentPid <= 0) return [];
+  try {
+    if (IS_WIN) {
+      const script =
+        `@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${parentPid}" -ErrorAction SilentlyContinue | ` +
+        `ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; name = [string]$_.Name; cmd = [string]$_.CommandLine } }) | ` +
+        `ConvertTo-Json -Compress -Depth 2`;
+      const encoded = Buffer.from(`[Console]::OutputEncoding=[Text.Encoding]::UTF8\n${script}`, "utf16le").toString("base64");
+      const { stdout } = await run("pwsh", ["-NoProfile", "-NonInteractive", "-NoLogo", "-EncodedCommand", encoded], {
+        windowsHide: true,
+        timeout: 8_000,
+      });
+      const text = stdout.trim();
+      if (!text) return [];
+      const parsed = JSON.parse(text);
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      return rows.filter((row) => row && !IGNORED_WIN_CHILDREN.has(String(row.name || "").toLowerCase()));
+    }
+    const { stdout } = await run("ps", ["-o", "pid=", "-o", "comm=", "-o", "args=", "--ppid", String(parentPid)], {
+      timeout: 5_000,
+    });
+    return stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const parts = line.split(/\s+/);
+        return { pid: Number(parts[0]), name: parts[1] || "", cmd: parts.slice(2).join(" ") };
+      });
+  } catch {
+    return [];
+  }
+}
+
+function findChildAgent(children, preferredAgent) {
+  for (const child of children) {
+    const text = `${child.name || ""} ${child.cmd || ""}`;
+    if (preferredAgent && AGENT_HINTS[preferredAgent]?.test(text)) return preferredAgent;
+    for (const [key, pattern] of Object.entries(AGENT_HINTS)) {
+      if (pattern.test(text)) return key;
+    }
+  }
+  return null;
+}
+
+async function waitForIdleShell(shellPid, targetAgent, maxWaitMs = 6_000) {
+  if (!Number.isInteger(shellPid) || shellPid <= 0) return { state: "idle" };
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    const children = await listChildProcesses(shellPid);
+    if (!children.length) return { state: "idle" };
+    const agent = findChildAgent(children, targetAgent);
+    if (agent === targetAgent) return { state: "already-running", agent };
+    if (agent) return { state: "busy", program: agent };
+    if (Date.now() >= deadline) return { state: "busy", program: children[0]?.name || "child process" };
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 async function entries() {
@@ -102,17 +169,34 @@ async function restore(address, session, retry) {
     await file.close();
     locked = await acquireSession(sessionLock);
     if (!locked) throw new Error("This conversation is being recovered in another terminal.");
-    await run(process.execPath, [engine, "resume", address], { timeout: 100_000 });
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const current = (await entries()).find((item) => item.address === address);
-      if (current?.state === "running" && current.rec?.session === session) {
-        result = { status: "restored" };
-        break;
+
+    // Guard against ConPTY foreground lag: never type a resume command into a shell
+    // that already spawned the agent or another foreground child process.
+    const shellCheck = await waitForIdleShell(entry.pid, entry.rec.agent);
+    if (shellCheck.state === "already-running") {
+      result = { status: "restored" };
+    } else if (shellCheck.state === "busy") {
+      throw new Error(`${address} is busy with ${shellCheck.program}. Quit it first.`);
+    } else {
+      await run(process.execPath, [engine, "resume", address], { timeout: 100_000 });
+      const deadline = Date.now() + 35_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const current = (await entries()).find((item) => item.address === address);
+        if (current?.state === "running" && current.rec?.session === session) {
+          result = { status: "restored" };
+          break;
+        }
+        const spawned = findChildAgent(await listChildProcesses(entry.pid), entry.rec.agent);
+        if (spawned === entry.rec.agent) {
+          result = { status: "restored" };
+          break;
+        }
+      }
+      if (result.status === "failed") {
+        result.message = "Agent startup could not be confirmed. Check its terminal before retrying.";
       }
     }
-    if (result.status === "failed") result.message = "Agent startup could not be confirmed. Check its terminal before retrying.";
   } catch (error) {
     result.message = error.stderr?.trim() || error.message;
   } finally {

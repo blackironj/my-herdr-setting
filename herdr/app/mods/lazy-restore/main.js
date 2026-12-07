@@ -1,6 +1,20 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { appHome, checking, exec, panes, readTextFile, run, spaces, terminals, theme, window } from "herdr";
+import { appHome, checking, exec, machines, panes, readTextFile, run, shared, spaces, terminals, theme, window } from "herdr";
+
+const REMOTE_SCRIPT_REL = ".config/herdr-wsl-revive/revive-wsl.py";
+
+function stripMachine(address, machine) {
+  if (!machine) return address;
+  const prefix = `${machine}/`;
+  return address.startsWith(prefix) ? address.slice(prefix.length) : address;
+}
+
+function qualifyAddress(address, machine) {
+  if (!machine) return address;
+  const prefix = `${machine}/`;
+  return address.startsWith(prefix) ? address : `${prefix}${address}`;
+}
 
 export default class LazyRestore extends View {
   init(_props, cx) {
@@ -9,49 +23,103 @@ export default class LazyRestore extends View {
     this.failures = new Map();
     this.attempted = new Set();
     this.message = "";
+    this.remoteHomes = {};
+    this.unsupportedMachines = new Set();
+    if (checking()) return;
     this.scan(cx);
     cx.timer.every(5000, (cx) => this.scan(cx));
   }
 
   targets() {
     const space = spaces().find((space) => space.active);
-    if (!space || space.machine) return [];
+    if (!space) return { machine: null, addresses: [] };
+    const machine = space.machine ?? null;
+    if (machine && this.unsupportedMachines.has(machine)) {
+      return { machine, addresses: [] };
+    }
+    if (machine && typeof machines === "function" && !machines().some((m) => m.name === machine && m.layout === "ready")) {
+      return { machine, addresses: [] };
+    }
     const tabs = new Set(space.tabs.map((tab) => tab.id));
-    return panes().filter((pane) => pane.terminal && tabs.has(pane.tab))
+    const addresses = panes()
+      .filter((pane) => pane.terminal && tabs.has(pane.tab))
       .map((pane) => pane.terminal);
+    return { machine, addresses };
+  }
+
+  async resolveRemoteHome(machine) {
+    if (this.remoteHomes[machine]) return this.remoteHomes[machine];
+    const fromContexts = (shared("my.contexts")?.items ?? []).find((c) => c.machine === machine)?.home;
+    if (fromContexts) {
+      this.remoteHomes[machine] = fromContexts;
+      return fromContexts;
+    }
+    const fromWsl = shared("my.wsl");
+    if (fromWsl?.machine === machine && fromWsl.wslHome) {
+      this.remoteHomes[machine] = fromWsl.wslHome;
+      return fromWsl.wslHome;
+    }
+    try {
+      const res = await exec("sh", ["-c", 'printf "%s" "$HOME"'], { on: machine, timeout: 5_000 });
+      const dir = res.stdout?.trim();
+      if (res.code === 0 && dir) {
+        this.remoteHomes[machine] = dir;
+        return dir;
+      }
+    } catch {}
+    return null;
   }
 
   scan(cx) {
     if (checking() || !window()?.visible || this.busy) return;
-    const targets = this.targets();
-    const known = terminals().filter((terminal) => targets.includes(terminal.address)
-      && terminal.labels?.["revive.session"]);
-    const signature = JSON.stringify(known.map((terminal) => [terminal.address, terminal.pid,
-      terminal.foreground?.pid, terminal.labels]));
+    const { machine, addresses } = this.targets();
+    if (!addresses.length) return;
+    const known = terminals().filter(
+      (terminal) => addresses.includes(terminal.address) && terminal.labels?.["revive.session"],
+    );
+    const signature = JSON.stringify([
+      machine,
+      known.map((terminal) => [terminal.address, terminal.pid, terminal.foreground?.pid, terminal.labels]),
+    ]);
     if (signature === this.signature) return;
     this.signature = signature;
     if (!known.length) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const result = await this.command(["list"]);
-        for (const entry of result.entries) {
+        const result = await this.command(["list"], machine);
+        if (!result) return;
+        for (const rawEntry of result.entries ?? []) {
           if (!window()?.visible) break;
-          if (!this.targets().includes(entry.address)) continue;
-          if (entry.state === "running") this.failures.delete(entry.address);
+          const address = qualifyAddress(rawEntry.address, machine);
+          const entry = { ...rawEntry, address, localAddress: rawEntry.address, machine };
+          const currentTargets = this.targets();
+          if (currentTargets.machine !== machine || !currentTargets.addresses.includes(address)) continue;
+          if (entry.state === "running") this.failures.delete(address);
           if (entry.restoreFailure) {
-            this.failures.set(entry.address, { entry, message: entry.restoreFailure });
+            this.failures.set(address, { entry, message: entry.restoreFailure });
             continue;
           }
-          if (entry.state !== "lost" || !entry.rec.auto || entry.unrecorded
-            || !["claude", "codex", "agy"].includes(entry.rec.agent)) continue;
-          const key = JSON.stringify([entry.address, entry.pid, entry.shellSince, entry.rec.session]);
+          if (
+            entry.state !== "lost" ||
+            !entry.rec?.auto ||
+            entry.unrecorded ||
+            !["claude", "codex", "agy"].includes(entry.rec.agent)
+          ) {
+            continue;
+          }
+          const key = JSON.stringify([address, entry.pid, entry.shellSince, entry.rec.session]);
           if (this.attempted.has(key)) continue;
           this.attempted.add(key);
-          this.message = "Restoring session…";
+          this.message = machine ? `Restoring ${machine} session…` : "Restoring session…";
           cx.notify();
-          const restored = await this.command(["restore", entry.address, entry.rec.session]);
-          if (restored.status === "failed") this.failures.set(entry.address, { entry, message: restored.message });
+          const restored = await this.command(
+            ["restore", stripMachine(address, machine), entry.rec.session],
+            machine,
+          );
+          if (restored?.status === "failed") {
+            this.failures.set(address, { entry, message: restored.message });
+          }
         }
       } catch {
         this.message = "Session restore unavailable";
@@ -66,26 +134,49 @@ export default class LazyRestore extends View {
     });
   }
 
-  async command(args) {
+  async command(args, machine = null) {
+    if (machine) {
+      const dir = await this.resolveRemoteHome(machine);
+      if (!dir) return null;
+      const script = `${dir}/${REMOTE_SCRIPT_REL}`;
+      const result = await exec("python3", [script, ...args], { on: machine, timeout: 150_000 });
+      if (result.code !== 0) {
+        if (/No such file or directory|can't open file/i.test(result.stderr ?? "")) {
+          this.unsupportedMachines.add(machine);
+          return null;
+        }
+        throw new Error(result.stderr || "Remote session restore helper failed.");
+      }
+      return JSON.parse(result.stdout);
+    }
     if (!this.node) {
       const runtime = await readTextFile(appHome() + "/data/lazy-restore/runtime.json");
       this.node = JSON.parse(runtime).node;
     }
-    const result = await exec(this.node, [appHome() + "/mods/lazy-restore/restore.mjs", ...args], { timeout: 150_000 });
+    const result = await exec(this.node, [appHome() + "/mods/lazy-restore/restore.mjs", ...args], {
+      timeout: 150_000,
+    });
     if (result.code !== 0) throw new Error(result.stderr || "Session restore helper failed.");
     return JSON.parse(result.stdout);
   }
 
   retry(cx) {
-    const failure = [...this.failures.values()].find(({ entry }) => this.targets().includes(entry.address));
+    const { machine, addresses } = this.targets();
+    const failure = [...this.failures.values()].find(({ entry }) => addresses.includes(entry.address));
     if (!failure || this.busy) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
         const { entry } = failure;
-        const result = await this.command(["restore", entry.address, entry.rec.session, "retry"]);
-        if (result.status === "restored") this.failures.delete(entry.address);
-        else if (result.status === "failed") this.failures.set(entry.address, { entry, message: result.message });
+        const targetMachine = entry.machine ?? machine;
+        const result = await this.command(
+          ["restore", stripMachine(entry.address, targetMachine), entry.rec.session, "retry"],
+          targetMachine,
+        );
+        if (result?.status === "restored") this.failures.delete(entry.address);
+        else if (result?.status === "failed") {
+          this.failures.set(entry.address, { entry, message: result.message });
+        }
       } catch {
         this.message = "Session restore unavailable";
       } finally {
@@ -98,15 +189,30 @@ export default class LazyRestore extends View {
   render(cx) {
     this.scan(cx);
     const t = theme();
-    const failed = [...this.failures.values()].some(({ entry }) => this.targets().includes(entry.address));
+    const { addresses } = this.targets();
+    const failed = [...this.failures.values()].some(({ entry }) => addresses.includes(entry.address));
     const height = this.message || failed ? 22 : 0;
     if (!checking() && height !== this.height) {
       this.height = height;
       run("layout.resize", { id: "lazy-restore", px: height });
     }
-    return h_flex().size_full().px(12).items_center().gap(8).text_size(11).text_color(t.muted)
+    return h_flex()
+      .size_full()
+      .px(12)
+      .items_center()
+      .gap(8)
+      .text_size(11)
+      .text_color(t.muted)
       .child(div().flex_1().truncate().child(this.message || (failed ? "Session restore failed" : "")))
-      .when(failed && !this.busy, (row) => row.child(div().id("retry").text_color(t.accent)
-        .cursor_pointer().on_click((_event, cx) => this.retry(cx)).child("Retry")));
+      .when(failed && !this.busy, (row) =>
+        row.child(
+          div()
+            .id("retry")
+            .text_color(t.accent)
+            .cursor_pointer()
+            .on_click((_event, cx) => this.retry(cx))
+            .child("Retry"),
+        ),
+      );
   }
 }

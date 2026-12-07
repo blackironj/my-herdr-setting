@@ -163,3 +163,44 @@ test("Antigravity CLI sessions are eligible for lazy restore and resume by conve
   await wait();
   assert.deepEqual(restored, [["restore", "t1", "conv-agy-1"]]);
 });
+
+test("WSL remote spaces restore lazily with machine-qualified addresses", async () => {
+  const state = {
+    spaces: () => [{ active: true, id: "wsl/s1", machine: "wsl", tabs: [{ id: "wsl/tab1" }] }],
+    panes: () => [{ terminal: "wsl/t7", tab: "wsl/tab1" }],
+    terminals: () => [{ address: "wsl/t7", pid: 42, labels: { "revive.session": "wsl-sess-1" } }],
+    machines: () => [{ name: "wsl", layout: "ready" }],
+    checking: () => false,
+    window: () => ({ visible: true }),
+    View: class {},
+  };
+  const source = readFileSync(new URL("main.js", mod), "utf8")
+    .replace(/^import .*;\r?\n/gm, "")
+    .replace("export default class", "class");
+  const Controller = vm.runInNewContext(source + "\nLazyRestore", state);
+  let task;
+  const cx = { spawn: (fn) => { task = fn(cx); }, timer: { every() {} }, notify() {} };
+  const controller = new Controller();
+  const calls = [];
+  controller.command = async (args, machine) => {
+    calls.push([machine, ...args]);
+    if (args[0] === "list") {
+      return {
+        entries: [{
+          address: "t7",
+          pid: 42,
+          shellSince: "Mon Jan 1 00:00:00 2026",
+          state: "lost",
+          rec: { agent: "claude", session: "wsl-sess-1", auto: true },
+        }],
+      };
+    }
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  await task;
+  assert.deepEqual(calls, [
+    ["wsl", "list"],
+    ["wsl", "restore", "t7", "wsl-sess-1"],
+  ]);
+});
