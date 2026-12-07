@@ -20,12 +20,13 @@ import {
   spaces,
   terminals,
   theme,
+  window,
 } from "herdr";
 
 const NUDGE_EVERY = 15_000;
 const OVERRIDES_KEY = "my.context-overrides";
-const CUSTOM_KEY = "my.context-custom";
 const ACTIVE_KEY = "my.context";
+const BAR_HEIGHT = 36;
 
 const COLOR_PALETTE = [
   { hex: "#60a5fa", name: "Blue" },
@@ -35,14 +36,6 @@ const COLOR_PALETTE = [
   { hex: "#3fae6a", name: "Green" },
   { hex: "#d9649a", name: "Rose" },
 ];
-
-const DEFAULT_CONFIG = {
-  allLabel: "All",
-  contexts: [
-    { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
-    { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
-  ],
-};
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -55,6 +48,7 @@ function findNode(node, id) {
 
 function readJsonStorage(key, fallback) {
   try {
+    if (typeof localStorage === "undefined") return fallback;
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
   } catch {
@@ -64,6 +58,7 @@ function readJsonStorage(key, fallback) {
 
 function writeJsonStorage(key, value) {
   try {
+    if (typeof localStorage === "undefined") return;
     localStorage.setItem(key, JSON.stringify(value));
   } catch {}
 }
@@ -74,31 +69,16 @@ function agentMachine(agent, spaceById) {
   return agent.address.includes("/") ? agent.address.split("/")[0] : null;
 }
 
-function slugify(text, fallback) {
-  const slug = String(text ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug || fallback;
-}
-
-function normalizeContextEntry(entry, index) {
-  const machine = entry?.machine ? String(entry.machine) : null;
-  const id = String(entry?.id || (machine ?? "local"));
-  const defaultLabel = machine ?? "Home";
-  return {
-    id,
-    label: String(entry?.label || defaultLabel),
-    sub: entry?.sub ? String(entry.sub) : machine ? machine : "Local",
-    machine,
-    color: String(entry?.color || COLOR_PALETTE[index % COLOR_PALETTE.length].hex),
-    distro: entry?.distro ? String(entry.distro) : null,
-    home: entry?.home ? String(entry.home) : null,
-    custom: Boolean(entry?.custom),
-  };
+function localPlatformSub() {
+  const platform = typeof window === "function" ? window()?.platform : null;
+  if (platform === "windows") return "Win";
+  if (platform === "macos") return "Mac";
+  if (platform === "linux") return "Linux";
+  return "Local";
 }
 
 async function detectDefaultDistro() {
+  if (typeof window === "function" && window()?.platform !== "windows") return null;
   try {
     const result = await exec("wsl.exe", ["-l", "-v"]);
     const text = result.stdout.replaceAll("\u0000", "").replaceAll("\ufeff", "");
@@ -109,13 +89,11 @@ async function detectDefaultDistro() {
   }
 }
 
-class ContextDialog {
+class EditContextDialog {
   constructor(spec, cx) {
     this.spec = spec;
-    this.mode = spec.mode; // "edit" | "add"
     this.text = spec.currentLabel ?? "";
     this.color = spec.currentColor ?? COLOR_PALETTE[0].hex;
-    this.machine = spec.currentMachine ?? null;
     this.input = InputState.new({ value: this.text });
     if (this.text) this.input.set_selected_range({ start: 0, end: this.text.length });
     this.input.on("change", (_e, cx) => {
@@ -137,63 +115,13 @@ class ContextDialog {
     this.handle = cx.focus_handle();
   }
 
-  availableMachines() {
-    const list = [{ name: null, label: "Local (This PC)" }];
-    const seen = new Set([null]);
-    for (const m of machines()) {
-      if (!m?.name || seen.has(m.name)) continue;
-      seen.add(m.name);
-      list.push({ name: m.name, label: m.name });
-    }
-    const existing = shared("my.contexts")?.items ?? [];
-    for (const c of existing) {
-      const m = c.machine ?? null;
-      if (!seen.has(m)) {
-        seen.add(m);
-        list.push({ name: m, label: m });
-      }
-    }
-    return list;
-  }
-
   submit() {
     const p = props() ?? {};
     const trimmed = this.text.trim();
     const existing = shared("my.contexts") ?? { allLabel: "All", items: [] };
-
-    if (this.mode === "add") {
-      if (!trimmed) return;
-      const custom = readJsonStorage(CUSTOM_KEY, []);
-      const usedIds = new Set([...(existing.items ?? []).map((i) => i.id), ...custom.map((i) => i.id)]);
-      let id = slugify(trimmed, `ctx-${Date.now()}`);
-      let n = 2;
-      while (usedIds.has(id)) id = `${slugify(trimmed, "ctx")}-${n++}`;
-      const entry = {
-        id,
-        label: trimmed,
-        sub: this.machine ? this.machine : "Win",
-        machine: this.machine,
-        color: this.color,
-        distro: null,
-        home: null,
-        custom: true,
-      };
-      custom.push(entry);
-      writeJsonStorage(CUSTOM_KEY, custom);
-      setShared("my.contexts", {
-        ...existing,
-        items: [...(existing.items ?? []), entry],
-      });
-      setShared("my.context", entry.id);
-      try {
-        localStorage.setItem(ACTIVE_KEY, entry.id);
-      } catch {}
-      closeOverlay(p.overlay);
-      return;
-    }
-
     const overrides = readJsonStorage(OVERRIDES_KEY, {});
     const targetId = this.spec.id;
+
     if (targetId === "__all__") {
       const nextAll = trimmed || this.spec.defaultLabel;
       if (!trimmed || nextAll === this.spec.defaultLabel) delete overrides.__all__;
@@ -205,19 +133,12 @@ class ContextDialog {
     }
 
     const nextLabel = trimmed || this.spec.defaultLabel;
-    if (this.spec.custom) {
-      const custom = readJsonStorage(CUSTOM_KEY, []).map((item) =>
-        item.id === targetId ? { ...item, label: nextLabel, color: this.color } : item,
-      );
-      writeJsonStorage(CUSTOM_KEY, custom);
-    } else {
-      const patch = {};
-      if (nextLabel !== this.spec.defaultLabel) patch.label = nextLabel;
-      if (this.color !== this.spec.defaultColor) patch.color = this.color;
-      if (Object.keys(patch).length) overrides[targetId] = patch;
-      else delete overrides[targetId];
-      writeJsonStorage(OVERRIDES_KEY, overrides);
-    }
+    const patch = {};
+    if (nextLabel !== this.spec.defaultLabel) patch.label = nextLabel;
+    if (this.color !== this.spec.defaultColor) patch.color = this.color;
+    if (Object.keys(patch).length) overrides[targetId] = patch;
+    else delete overrides[targetId];
+    writeJsonStorage(OVERRIDES_KEY, overrides);
 
     setShared("my.contexts", {
       ...existing,
@@ -225,25 +146,6 @@ class ContextDialog {
         item.id === targetId ? { ...item, label: nextLabel, color: this.color } : item,
       ),
     });
-    closeOverlay(p.overlay);
-  }
-
-  removeCustom() {
-    const p = props() ?? {};
-    const targetId = this.spec.id;
-    const custom = readJsonStorage(CUSTOM_KEY, []).filter((item) => item.id !== targetId);
-    writeJsonStorage(CUSTOM_KEY, custom);
-    const existing = shared("my.contexts") ?? { allLabel: "All", items: [] };
-    setShared("my.contexts", {
-      ...existing,
-      items: (existing.items ?? []).filter((item) => item.id !== targetId),
-    });
-    if (shared("my.context") === targetId) {
-      setShared("my.context", "all");
-      try {
-        localStorage.setItem(ACTIVE_KEY, "all");
-      } catch {}
-    }
     closeOverlay(p.overlay);
   }
 
@@ -275,62 +177,11 @@ class ContextDialog {
       );
   }
 
-  machinePicker(t) {
-    const list = this.availableMachines();
-    return h_flex()
-      .gap(6)
-      .items_center()
-      .children(
-        list.map((m) => {
-          const on = (this.machine ?? null) === (m.name ?? null);
-          return div()
-            .id(`ctx-mach-${m.name ?? "local"}`)
-            .px(8)
-            .h(26)
-            .rounded(6)
-            .border_1()
-            .border_color(on ? t.accent : t.border)
-            .bg(on ? t.selected : t.surface)
-            .text_size(11.5)
-            .font_medium()
-            .text_color(on ? t.foreground : t.muted)
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .hover((s) => s.bg(on ? t.selected : t.hover))
-            .on_click((_e, cx) => {
-              this.machine = m.name;
-              cx.notify();
-            })
-            .child(m.label);
-        }),
-      )
-      .child(
-        div()
-          .id("ctx-add-machine-link")
-          .px(8)
-          .h(26)
-          .rounded(6)
-          .text_size(11.5)
-          .text_color(t.dim)
-          .flex()
-          .items_center()
-          .cursor_pointer()
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => {
-            closeOverlay(props()?.overlay);
-            run("mod.open", { name: "machine-add" });
-          })
-          .child("+ Machine"),
-      );
-  }
-
   render() {
     const t = theme();
     const p = props() ?? {};
     const isAll = this.spec.id === "__all__";
-    const isAdd = this.mode === "add";
-    const button = (id, text, primary, action, danger = false) =>
+    const button = (id, text, primary, action) =>
       h_flex()
         .id(id)
         .h(30)
@@ -338,9 +189,9 @@ class ContextDialog {
         .items_center()
         .rounded(7)
         .border_1()
-        .border_color(primary ? t.solid : danger ? `${t.blocked}66` : t.input)
+        .border_color(primary ? t.solid : t.input)
         .bg(primary ? t.solid : t.raised)
-        .text_color(primary ? t.solid_foreground : danger ? t.blocked : t.foreground)
+        .text_color(primary ? t.solid_foreground : t.foreground)
         .text_size(12)
         .font_medium()
         .cursor_pointer()
@@ -365,7 +216,7 @@ class ContextDialog {
       .child(
         h_flex()
           .items_center()
-          .child(div().flex_1().text_size(14.5).font_semibold().child(this.spec.title || "Context"))
+          .child(div().flex_1().text_size(14.5).font_semibold().child(this.spec.title || "Rename context"))
           .child(div().text_size(11).text_color(t.dim).child("Esc")),
       )
       .child(div().pt(12).pb(5).text_size(11.5).text_color(t.dim).child("Name"))
@@ -380,36 +231,26 @@ class ContextDialog {
           .text_size(12.5)
           .text_color(t.foreground),
       )
-      .when(isAdd, (el) =>
-        el
-          .child(div().pt(12).pb(6).text_size(11.5).text_color(t.dim).child("Machine"))
-          .child(this.machinePicker(t)),
-      )
       .when(!isAll, (el) =>
         el
           .child(div().pt(12).pb(6).text_size(11.5).text_color(t.dim).child("Color"))
           .child(this.swatches(t)),
       )
-      .when(!isAdd && !this.spec.custom, (el) =>
-        el.child(
-          div()
-            .pt(8)
-            .text_size(10.5)
-            .text_color(t.dim)
-            .child(`Leave name empty to reset to "${this.spec.defaultLabel}".`),
-        ),
+      .child(
+        div()
+          .pt(8)
+          .text_size(10.5)
+          .text_color(t.dim)
+          .child(`Leave name empty to reset to "${this.spec.defaultLabel}".`),
       )
       .child(
         h_flex()
           .pt(16)
           .gap(8)
           .items_center()
-          .when(!isAdd && Boolean(this.spec.custom), (el) =>
-            el.child(button("ctx-dlg-remove", "Remove", false, () => this.removeCustom(), true)),
-          )
           .child(div().flex_1())
           .child(button("ctx-dlg-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
-          .child(button("ctx-dlg-save", isAdd ? "Add" : "Save", true, () => this.submit())),
+          .child(button("ctx-dlg-save", "Save", true, () => this.submit())),
       );
   }
 }
@@ -418,27 +259,33 @@ export default class ContextBar extends View {
   init(_props, cx) {
     const dialogSpec = props()?.dialog;
     if (dialogSpec) {
-      this.dialog = new ContextDialog(dialogSpec, cx);
+      this.dialog = new EditContextDialog(dialogSpec, cx);
       return;
     }
 
     this.width = 280;
-    this.baseAllLabel = DEFAULT_CONFIG.allLabel;
-    this.baseContexts = DEFAULT_CONFIG.contexts.map(normalizeContextEntry);
-    this.wslMeta = { machine: "wsl", distro: "Ubuntu", home: null };
+    this.height = 0;
+    this.baseAllLabel = "All";
+    this.baseLocalLabel = "Local";
+    this.wslMeta = null;
     this.why = {};
     this.lastNudge = {};
     this.launched = {};
     this.lastTitle = null;
-    this.lastPublished = null;
+    this.lastPublished = undefined;
     this.lastSpaceByCtx = {};
 
     if (checking()) return;
 
-    const savedCtx = localStorage.getItem(ACTIVE_KEY);
+    const savedCtx = typeof localStorage !== "undefined" ? localStorage.getItem(ACTIVE_KEY) : null;
     const currentCtx = shared("my.context");
     if (!currentCtx) {
       const migrated = savedCtx === "indiv" ? "local" : savedCtx === "work" ? "wsl" : savedCtx;
+      if (migrated && migrated !== savedCtx) {
+        try {
+          localStorage.setItem(ACTIVE_KEY, migrated);
+        } catch {}
+      }
       setShared("my.context", migrated || "all");
     }
 
@@ -460,18 +307,16 @@ export default class ContextBar extends View {
         const cmd = await nextCommand();
         const items = this.resolvedItems();
         if (cmd === "all") this.selectContext("all", cx);
-        else if (cmd === "toggle" || cmd === "cycle") this.cycleContext(cx);
-        else if (cmd === "indiv" || cmd === "select-1") this.selectByIndex(0, cx);
-        else if (cmd === "work" || cmd === "select-2") this.selectByIndex(1, cx);
+        else if (cmd === "cycle") this.cycleContext(cx);
         else if (cmd.startsWith("select-")) {
           const idx = Number(cmd.slice(7)) - 1;
           if (Number.isInteger(idx) && idx >= 0) this.selectByIndex(idx, cx);
-        } else if (cmd === "new-wsl-space" || cmd === "new-remote-space") {
+        } else if (cmd === "new-remote-space") {
           this.newRemoteSpace();
-        } else if (cmd === "new-win-space" || cmd === "new-local-space") {
+        } else if (cmd === "new-local-space") {
           this.newLocalSpace();
         } else if (cmd === "add") {
-          this.openAddDialog();
+          run("mod.open", { name: "machine-add" });
         } else if (cmd === "reconnect") {
           for (const item of items) if (item.machine) this.wake(item, cx, true);
         }
@@ -488,8 +333,8 @@ export default class ContextBar extends View {
         if (typeof settings.allLabel === "string" && settings.allLabel.trim()) {
           this.baseAllLabel = settings.allLabel.trim();
         }
-        if (Array.isArray(settings.contexts) && settings.contexts.length > 0) {
-          this.baseContexts = settings.contexts.map(normalizeContextEntry);
+        if (typeof settings.localLabel === "string" && settings.localLabel.trim()) {
+          this.baseLocalLabel = settings.localLabel.trim();
         }
       }
     } catch {}
@@ -498,68 +343,68 @@ export default class ContextBar extends View {
       const raw = await readTextFile(`${appHome()}/mods/context-bar/config.json`);
       if (raw) {
         const cfg = JSON.parse(raw);
-        this.wslMeta = {
-          machine: cfg.machine || this.wslMeta.machine,
-          distro: cfg.distro || this.wslMeta.distro,
-          home: cfg.wslHome || cfg.home || null,
-        };
+        if (cfg?.machine) {
+          this.wslMeta = {
+            machine: String(cfg.machine),
+            distro: cfg.distro ? String(cfg.distro) : null,
+            home: cfg.wslHome || cfg.home || null,
+          };
+          if (!this.wslMeta.distro) {
+            this.wslMeta.distro = await detectDefaultDistro();
+          }
+        }
       }
     } catch {}
-    if (!this.wslMeta.distro) {
-      this.wslMeta.distro = (await detectDefaultDistro()) ?? "Ubuntu";
-    }
   }
 
   resolvedConfig() {
     const overrides = readJsonStorage(OVERRIDES_KEY, {});
-    const custom = readJsonStorage(CUSTOM_KEY, []);
-    const items = this.baseContexts.map((entry) => {
-      const isPrimaryWsl = entry.machine && entry.machine === this.wslMeta.machine;
-      const ov = overrides[entry.id] ?? {};
-      return {
-        ...entry,
-        defaultLabel: entry.label,
-        defaultColor: entry.color,
-        label: ov.label || entry.label,
-        color: ov.color || entry.color,
-        distro: entry.distro || (isPrimaryWsl ? this.wslMeta.distro : null),
-        home: entry.home || (isPrimaryWsl ? this.wslMeta.home : null),
-        custom: false,
-      };
-    });
+    const remoteMachines = (typeof machines === "function" ? machines() : []).filter((m) => m?.name);
 
-    const knownIds = new Set(items.map((i) => i.id));
-    for (const entry of Array.isArray(custom) ? custom : []) {
-      if (!entry?.id || knownIds.has(entry.id)) continue;
-      knownIds.add(entry.id);
-      const normalized = normalizeContextEntry({ ...entry, custom: true }, items.length);
-      items.push({
-        ...normalized,
-        defaultLabel: normalized.label,
-        defaultColor: normalized.color,
-        custom: true,
-      });
+    // Stay completely inert on single-machine setups (no remote/WSL machines connected).
+    if (!remoteMachines.length) {
+      return {
+        allLabel: overrides.__all__?.label || this.baseAllLabel,
+        defaultAllLabel: this.baseAllLabel,
+        items: [],
+      };
     }
 
-    const knownMachines = new Set(items.map((item) => item.machine));
-    let extraIndex = items.length;
-    for (const m of machines()) {
-      if (!m?.name || knownMachines.has(m.name)) continue;
-      knownMachines.add(m.name);
+    const localOv = overrides.local ?? {};
+    const localDefaultColor = COLOR_PALETTE[0].hex;
+    const items = [
+      {
+        id: "local",
+        defaultLabel: this.baseLocalLabel,
+        defaultColor: localDefaultColor,
+        label: localOv.label || this.baseLocalLabel,
+        sub: localPlatformSub(),
+        machine: null,
+        color: localOv.color || localDefaultColor,
+        distro: null,
+        home: null,
+      },
+    ];
+
+    const seen = new Set();
+    let colorIdx = 1;
+    for (const m of remoteMachines) {
+      if (seen.has(m.name)) continue;
+      seen.add(m.name);
       const id = m.name;
       const ov = overrides[id] ?? {};
-      const defaultColor = COLOR_PALETTE[extraIndex++ % COLOR_PALETTE.length].hex;
+      const defaultColor = COLOR_PALETTE[colorIdx++ % COLOR_PALETTE.length].hex;
+      const isWslMeta = Boolean(this.wslMeta && this.wslMeta.machine === m.name);
       items.push({
         id,
         defaultLabel: m.name,
         defaultColor,
         label: ov.label || m.name,
-        sub: m.name,
+        sub: isWslMeta ? "WSL" : m.name,
         machine: m.name,
         color: ov.color || defaultColor,
-        distro: null,
-        home: null,
-        custom: false,
+        distro: isWslMeta ? this.wslMeta.distro : null,
+        home: isWslMeta ? this.wslMeta.home : null,
       });
     }
 
@@ -576,25 +421,18 @@ export default class ContextBar extends View {
 
   publishContexts() {
     const { allLabel, items } = this.resolvedConfig();
-    const payload = {
-      allLabel,
-      items: items.map(({ defaultLabel: _dl, defaultColor: _dc, ...rest }) => rest),
-    };
+    const payload = items.length
+      ? {
+          allLabel,
+          items: items.map(({ defaultLabel: _dl, defaultColor: _dc, ...rest }) => rest),
+        }
+      : null;
     const serialized = JSON.stringify(payload);
     if (serialized !== this.lastPublished) {
       this.lastPublished = serialized;
       setShared("my.contexts", payload);
-      const primaryWsl =
-        items.find((item) => item.machine === this.wslMeta.machine) ?? items.find((item) => item.machine);
-      if (primaryWsl) {
-        setShared("my.wsl", {
-          machine: primaryWsl.machine,
-          distro: primaryWsl.distro,
-          wslHome: primaryWsl.home,
-        });
-      }
     }
-    const active = this.activeId(items);
+    const active = items.length ? this.activeId(items) : "all";
     if (active !== shared("my.context")) {
       setShared("my.context", active);
     }
@@ -603,15 +441,13 @@ export default class ContextBar extends View {
   activeId(items = this.resolvedItems()) {
     const raw = shared("my.context");
     if (raw === "all") return "all";
-    if (raw === "indiv") return items.find((c) => !c.machine)?.id ?? "all";
-    if (raw === "work") return items.find((c) => Boolean(c.machine))?.id ?? "all";
     if (items.some((c) => c.id === raw)) return raw;
     return "all";
   }
 
   machineLayoutState(machineName) {
     if (!machineName) return "ready";
-    return machines().find((m) => m.name === machineName)?.layout ?? "missing";
+    return (typeof machines === "function" ? machines() : []).find((m) => m.name === machineName)?.layout ?? "missing";
   }
 
   selectContext(id, cx) {
@@ -688,28 +524,7 @@ export default class ContextBar extends View {
       kind: "dialog",
       width: 340,
       height: isAll ? 185 : 255,
-      props: { dialog: { mode: "edit", ...spec } },
-    });
-  }
-
-  openAddDialog() {
-    const items = this.resolvedItems();
-    const nextColor = COLOR_PALETTE[items.length % COLOR_PALETTE.length].hex;
-    const firstMachine = machines().find((m) => m.name && !items.some((c) => c.machine === m.name))?.name ?? null;
-    openOverlay({
-      mod: "context-bar",
-      kind: "dialog",
-      width: 360,
-      height: 295,
-      props: {
-        dialog: {
-          mode: "add",
-          title: "Add context",
-          currentLabel: "",
-          currentColor: nextColor,
-          currentMachine: firstMachine,
-        },
-      },
+      props: { dialog: spec },
     });
   }
 
@@ -795,10 +610,10 @@ export default class ContextBar extends View {
     const done = allAgents.filter((a) => a.status === "done").length;
     const alertPrefix = blocked > 0 ? `(!${blocked}) ` : done > 0 ? `(✓${done}) ` : "";
     const tag = spaceCtx
-      ? `[${spaceCtx.label}${spaceCtx.sub && spaceCtx.sub !== spaceCtx.label ? ` · ${spaceCtx.sub}` : ""}]`
-      : "[Herdr]";
-    const spacePart = activeSpace?.name ? ` ${activeSpace.name}` : "";
-    const next = `${alertPrefix}${tag}${spacePart} — Herdr`;
+      ? `[${spaceCtx.label}${spaceCtx.sub && spaceCtx.sub !== spaceCtx.label ? ` · ${spaceCtx.sub}` : ""}] `
+      : "";
+    const spacePart = activeSpace?.name || "Herdr";
+    const next = activeSpace?.name ? `${alertPrefix}${tag}${spacePart} — Herdr` : `${alertPrefix}${tag}Herdr`;
     if (next !== this.lastTitle) {
       this.lastTitle = next;
       setWindowTitle(next);
@@ -889,7 +704,6 @@ export default class ContextBar extends View {
         defaultLabel: item.defaultLabel,
         currentColor: item.color,
         defaultColor: item.defaultColor,
-        custom: item.custom,
       });
 
     return h_flex()
@@ -942,9 +756,9 @@ export default class ContextBar extends View {
       .cursor_pointer()
       .text_size(14)
       .text_color(t.dim)
-      .tooltip("Add context")
+      .tooltip("Add remote machine")
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(() => this.openAddDialog())
+      .on_click(() => run("mod.open", { name: "machine-add" }))
       .child("+");
   }
 
@@ -953,6 +767,15 @@ export default class ContextBar extends View {
 
     const t = theme();
     const { allLabel, defaultAllLabel, items } = this.resolvedConfig();
+    const targetHeight = items.length > 0 ? BAR_HEIGHT : 0;
+    if (!checking() && targetHeight !== this.height) {
+      this.height = targetHeight;
+      run("layout.resize", { id: "context-bar", px: targetHeight });
+    }
+    if (!items.length) {
+      return div().id("context-bar-hidden").size_full().bg(t.chrome);
+    }
+
     const activeMode = this.activeId(items);
     const counts = this.alertCounts(items);
     const collapsed = (this.width ?? findNode(layout(), "sidebar")?.size?.px ?? 280) < 160;

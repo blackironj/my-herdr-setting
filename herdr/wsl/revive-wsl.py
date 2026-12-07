@@ -216,6 +216,11 @@ def hook_owned(table: dict[int, dict], start_pid: int, target_pid: int) -> tuple
     return False, first_agent
 
 
+def _parse_int(value: object) -> int | None:
+    text = str(value) if value is not None else ""
+    return int(text) if text.isdigit() else None
+
+
 def read_record(labels: dict | None) -> dict | None:
     if not isinstance(labels, dict):
         return None
@@ -223,22 +228,16 @@ def read_record(labels: dict | None) -> dict | None:
     session = labels.get("revive.session")
     if agent not in AGENT_BINS or not session or not VALID_ID.match(str(session)):
         return None
-    resumed_raw = labels.get("revive.resumed")
-    resumed = None
-    if resumed_raw:
-        try:
-            resumed = json.loads(resumed_raw)
-        except json.JSONDecodeError:
-            resumed = None
     return {
         "agent": agent,
         "session": str(session),
         "cwd": labels.get("revive.cwd") or "",
-        "shell": int(labels["revive.shell"]) if str(labels.get("revive.shell", "")).isdigit() else None,
+        "shell": _parse_int(labels.get("revive.shell")),
         "since": labels.get("revive.since") or None,
         "auto": labels.get("revive.auto") != "off",
-        "resumed": resumed,
-        "at": int(labels["revive.at"]) if str(labels.get("revive.at", "")).isdigit() else None,
+        "resumed": _parse_int(labels.get("revive.resumed")),
+        "failed": _parse_int(labels.get("revive.failed")),
+        "at": _parse_int(labels.get("revive.at")),
     }
 
 
@@ -272,17 +271,20 @@ def live_agent_in_terminal(term: dict, table: dict[int, dict]) -> str | None:
     return None
 
 
+def same_shell(rec: dict, shell_pid: int | None, shell_since: str | None) -> bool:
+    if rec.get("shell") != shell_pid:
+        return False
+    return not rec.get("since") or not shell_since or rec["since"] == shell_since
+
+
 def state_of(rec: dict, live: str | None, shell_pid: int | None, shell_since: str | None) -> str:
     if live == rec["agent"]:
         return "running"
-    resumed = rec.get("resumed")
-    if isinstance(resumed, dict):
-        if resumed.get("pid") == shell_pid and (not resumed.get("since") or resumed.get("since") == shell_since):
-            return "resumed"
-    if rec.get("shell") and shell_pid and rec["shell"] == shell_pid:
-        if not rec.get("since") or not shell_since or rec["since"] == shell_since:
-            return "ended"
-    return "lost"
+    if rec.get("failed"):
+        return "failed"
+    if rec.get("shell") is not None and shell_pid is not None and not same_shell(rec, shell_pid, shell_since):
+        return "lost"
+    return "interrupted"
 
 
 def claude_project_slug(cwd: str) -> str:
@@ -636,11 +638,17 @@ def cmd_restore(address: str, session: str, retry: bool) -> dict:
             else:
                 resume_cmd = f"codex resume --no-daemon --enable hooks {shlex.quote(session)}"
             line = f"cd -- {shlex.quote(cwd)} && {resume_cmd}" if cwd else resume_cmd
-            resumed_val = json.dumps(
-                {"pid": entry["pid"], "since": entry["shellSince"]},
-                separators=(",", ":"),
+            run_hc(
+                [
+                    "label",
+                    address,
+                    f"revive.shell={entry['pid'] or ''}",
+                    f"revive.since={entry['shellSince'] or ''}",
+                    f"revive.resumed={int(time.time() * 1000)}",
+                    "revive.failed=",
+                    "revive.ended=",
+                ]
             )
-            run_hc(["label", address, f"revive.resumed={resumed_val}"])
             run_hc(["send", address, line], drop_terminal_id=True, timeout=90.0)
 
             if confirm_startup(address, entry["pid"], rec["agent"], session):

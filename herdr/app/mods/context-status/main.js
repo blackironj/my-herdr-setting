@@ -1,18 +1,14 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, keys, run, setShared, shared, spaces, theme, window } from "herdr";
-
-const FALLBACK_CONTEXTS = [
-  { id: "local", label: "Indiv", sub: "Win", machine: null, color: "#60a5fa" },
-  { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
-];
+import { agents, checking, keys, run, setShared, shared, spaces, theme, window } from "herdr";
 
 function contextItems() {
   const published = shared("my.contexts")?.items;
-  return Array.isArray(published) && published.length ? published : FALLBACK_CONTEXTS;
+  return Array.isArray(published) ? published : [];
 }
 
 function contextForMachine(machine, items = contextItems()) {
+  if (!items.length) return null;
   const m = machine ?? null;
   return (
     items.find((c) => (c.machine ?? null) === m) ?? {
@@ -40,18 +36,21 @@ function agentMachine(agent, spaceById) {
 }
 
 function jumpToAgent(agent, ctx) {
-  const current = shared("my.context");
-  if (current && current !== "all" && current !== ctx.id) {
-    setShared("my.context", ctx.id);
-    try {
-      localStorage.setItem("my.context", ctx.id);
-    } catch {}
+  if (ctx) {
+    const current = shared("my.context");
+    if (current && current !== "all" && current !== ctx.id) {
+      setShared("my.context", ctx.id);
+      try {
+        localStorage.setItem("my.context", ctx.id);
+      } catch {}
+    }
   }
   run("pane.focus", { pane: agent.pane });
 }
 
 export default class ContextStatus extends View {
   init(_props, cx) {
+    if (checking()) return;
     cx.timer.every(15_000, (cx) => cx.notify());
   }
 
@@ -101,10 +100,10 @@ export default class ContextStatus extends View {
       .rounded(5)
       .bg(`${statusColor}22`)
       .cursor_pointer()
-      .tooltip(`${blocked ? "Needs you" : "Done"} · ${ctx.label} · ${name}\nClick to jump`)
+      .tooltip(`${blocked ? "Needs you" : "Done"}${ctx ? ` · ${ctx.label}` : ""} · ${name}\nClick to jump`)
       .hover((s) => s.bg(`${statusColor}33`))
       .on_click(() => jumpToAgent(agent, ctx))
-      .child(div().size(5).rounded(3).flex_none().bg(ctx.color))
+      .when(Boolean(ctx), (el) => el.child(div().size(5).rounded(3).flex_none().bg(ctx.color)))
       .child(div().max_w(120).truncate().text_size(11).font_medium().text_color(t.foreground).child(name))
       .child(
         div()
@@ -130,7 +129,14 @@ export default class ContextStatus extends View {
 
     const paletteKey = keys().find((k) => k.section === "global" && k.action === "app.palette")?.keys;
     const isMac = window()?.platform === "macos";
-    const hint = paletteKey ? (isMac ? "⌥W · ⌘⇧P" : "Alt+W · Ctrl+Shift+P") : "Alt+W";
+    const multi = items.length > 1;
+    const hint = multi
+      ? paletteKey
+        ? isMac ? "⌥W · ⌘⇧P" : "Alt+W · Ctrl+Shift+P"
+        : isMac ? "⌥W" : "Alt+W"
+      : paletteKey
+        ? isMac ? "⌘⇧P" : "Ctrl+Shift+P"
+        : "";
 
     return h_flex()
       .id("context-status-root")
@@ -141,7 +147,7 @@ export default class ContextStatus extends View {
       .bg(t.chrome)
       .text_size(11.5)
       .text_color(t.muted)
-      .child(this.envPill(activeSpace, items))
+      .when(multi, (el) => el.child(this.envPill(activeSpace, items)))
       .when(Boolean(activeSpace?.branch), (el) =>
         el.child(
           h_flex()

@@ -35,7 +35,23 @@ function readStoredProviders() {
   try {
     if (typeof localStorage === "undefined") return null;
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    // One-time migration for pre-generalization indiv/work provider map keys.
+    let migrated = false;
+    if ("indiv" in parsed && !("local" in parsed)) {
+      parsed.local = parsed.indiv;
+      delete parsed.indiv;
+      migrated = true;
+    }
+    if ("work" in parsed && !("wsl" in parsed)) {
+      parsed.wsl = parsed.work;
+      delete parsed.work;
+      migrated = true;
+    }
+    if (migrated) writeStoredProviders(parsed);
+    return parsed;
   } catch {
     return null;
   }
@@ -148,21 +164,6 @@ export default class AgentQuota extends View {
   contexts() {
     const published = shared("my.contexts")?.items;
     if (Array.isArray(published) && published.length > 0) return published;
-    const legacyWsl = shared("my.wsl");
-    if (legacyWsl) {
-      return [
-        { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
-        {
-          id: legacyWsl.machine || "wsl",
-          label: "Work",
-          sub: "WSL",
-          machine: legacyWsl.machine || "wsl",
-          color: "#e3814f",
-          distro: legacyWsl.distro || null,
-          home: legacyWsl.wslHome || null,
-        },
-      ];
-    }
     return [SINGLE_LOCAL_CTX];
   }
 
@@ -172,13 +173,11 @@ export default class AgentQuota extends View {
 
   providersFor(ctx) {
     const fallback = ctx?.machine ? DEFAULT_REMOTE_KEYS : DEFAULT_LOCAL_KEYS;
-    const legacyKey = ctx?.machine ? "work" : "indiv";
     const lookup = (map) => {
       if (!map || typeof map !== "object") return undefined;
       if (Array.isArray(map[ctx.id])) return map[ctx.id];
       if (ctx.machine && Array.isArray(map[ctx.machine])) return map[ctx.machine];
       if (!ctx.machine && Array.isArray(map.local)) return map.local;
-      if (Array.isArray(map[legacyKey])) return map[legacyKey];
       return undefined;
     };
     const configured = lookup(this.customProviders) ?? lookup(this.defaultProviders);
@@ -368,8 +367,6 @@ export default class AgentQuota extends View {
       const manual = items.find((c) => c.id === this.manualContextId);
       if (manual) return manual;
     }
-    if (raw === "indiv") return items.find((c) => !c.machine) ?? items[0];
-    if (raw === "work") return items.find((c) => Boolean(c.machine)) ?? items[0];
     if (raw && raw !== "all") {
       const exact = items.find((c) => c.id === raw);
       if (exact) return exact;

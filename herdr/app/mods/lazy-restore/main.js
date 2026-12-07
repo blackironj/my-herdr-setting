@@ -87,11 +87,6 @@ export default class LazyRestore extends View {
       this.remoteHomes[machine] = fromContexts;
       return fromContexts;
     }
-    const fromWsl = shared("my.wsl");
-    if (fromWsl?.machine === machine && fromWsl.wslHome) {
-      this.remoteHomes[machine] = fromWsl.wslHome;
-      return fromWsl.wslHome;
-    }
     try {
       const res = await exec("sh", ["-c", 'printf "%s" "$HOME"'], { on: machine, timeout: 5_000 });
       const dir = res.stdout?.trim();

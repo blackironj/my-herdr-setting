@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Context Bar",
+  "settings": {
+    "allLabel": "All",
+    "localLabel": "Local"
+  }
+}

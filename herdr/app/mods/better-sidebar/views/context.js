@@ -14,8 +14,6 @@ export function activeContextId() {
   const items = contextItems();
   const value = shared("my.context");
   if (value === "all") return "all";
-  if (value === "indiv") return items.find((c) => !c.machine)?.id ?? "all";
-  if (value === "work") return items.find((c) => Boolean(c.machine))?.id ?? "all";
   return items.some((c) => c.id === value) ? value : "all";
 }
 
