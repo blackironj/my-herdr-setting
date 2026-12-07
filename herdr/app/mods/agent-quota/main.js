@@ -6,31 +6,26 @@ const home = appHome();
 const refreshInterval = 60_000;
 const STORAGE_KEY = "agent-quota.providers";
 
-const DEFAULT_PROVIDERS = {
-  indiv: ["codex", "claude", "antigravity"],
-  work: ["claude"],
-};
+const LOCAL_PROVIDERS = [
+  { key: "codex", label: "Codex", icon: "icons/codex.svg" },
+  { key: "claude", label: "Claude", icon: "icons/claude.svg" },
+  { key: "antigravity", label: "Antigravity", icon: "mods/agent-quota/icons/antigravity.svg" },
+];
 
-const AVAILABLE_PROVIDERS = {
-  indiv: [
-    { key: "codex", label: "Codex", icon: "icons/codex.svg" },
-    { key: "claude", label: "Claude", icon: "icons/claude.svg" },
-    { key: "antigravity", label: "Antigravity", icon: "mods/agent-quota/icons/antigravity.svg" },
-  ],
-  work: [
-    { key: "codex", label: "Codex", icon: "icons/codex.svg" },
-    { key: "claude", label: "Claude", icon: "icons/claude.svg" },
-  ],
-};
+const REMOTE_PROVIDERS = [
+  { key: "codex", label: "Codex", icon: "icons/codex.svg" },
+  { key: "claude", label: "Claude", icon: "icons/claude.svg" },
+];
 
-const VALID_BY_ENV = {
-  indiv: new Set(["codex", "claude", "antigravity"]),
-  work: new Set(["codex", "claude"]),
-};
+const DEFAULT_LOCAL_KEYS = ["codex", "claude", "antigravity"];
+const DEFAULT_REMOTE_KEYS = ["claude"];
 
-const ENV_META = {
-  indiv: { dot: "#60a5fa", label: "Indiv · Win" },
-  work: { dot: "#e3814f", label: "Work · WSL" },
+const SINGLE_LOCAL_CTX = {
+  id: "local",
+  label: "Usage",
+  sub: "Local",
+  machine: null,
+  color: "#60a5fa",
 };
 
 const safeMachines = () => (typeof machines === "function" ? machines() : []);
@@ -54,9 +49,13 @@ function writeStoredProviders(value) {
   } catch {}
 }
 
-function normalizeProviders(list, envKey, fallback) {
+function availableFor(ctx) {
+  return ctx?.machine ? REMOTE_PROVIDERS : LOCAL_PROVIDERS;
+}
+
+function normalizeFor(ctx, list, fallback) {
+  const valid = new Set(availableFor(ctx).map((p) => p.key));
   if (!Array.isArray(list)) return [...fallback];
-  const valid = VALID_BY_ENV[envKey];
   return [...new Set(list.map((item) => String(item).toLowerCase()).filter((item) => valid.has(item)))];
 }
 
@@ -104,32 +103,25 @@ export default class AgentQuota extends View {
     this.codexUnavailable = false;
     this.claudePlan = null;
 
-    this.wslCodex = null;
-    this.wslClaude = null;
-    this.wslCodexUnavailable = false;
-    this.wslClaudePlan = null;
-    this.wslHome = null;
-    this.manualTarget = null;
-    this.lastContext = null;
+    // Remote machine caches keyed by machine name (supports any number of WSL/SSH contexts).
+    this.remoteCodex = {};
+    this.remoteCodexUnavailable = {};
+    this.remoteClaude = {};
+    this.remoteClaudePlan = {};
+    this.remoteHome = {};
+
+    this.manualContextId = null;
+    this.lastSharedContext = null;
     this.menuOpen = false;
     this.menuFocus = typeof cx?.focus_handle === "function" ? cx.focus_handle() : null;
-    this.defaults = {
-      indiv: [...DEFAULT_PROVIDERS.indiv],
-      work: [...DEFAULT_PROVIDERS.work],
-    };
-    this.providers = {
-      indiv: [...DEFAULT_PROVIDERS.indiv],
-      work: [...DEFAULT_PROVIDERS.work],
-    };
-    this.hasCustomProviders = false;
 
-    const stored = readStoredProviders();
-    if (stored && typeof stored === "object") {
-      this.providers = {
-        indiv: normalizeProviders(stored.indiv, "indiv", this.defaults.indiv),
-        work: normalizeProviders(stored.work, "work", this.defaults.work),
-      };
-      this.hasCustomProviders = true;
+    this.defaultProviders = {
+      local: [...DEFAULT_LOCAL_KEYS],
+      wsl: [...DEFAULT_REMOTE_KEYS],
+    };
+    this.customProviders = readStoredProviders();
+    if (!this.customProviders || typeof this.customProviders !== "object") {
+      this.customProviders = null;
     }
 
     if (typeof home !== "string" || checking()) return;
@@ -148,54 +140,80 @@ export default class AgentQuota extends View {
       const raw = await readTextFile(`${home}/mods/agent-quota/mod.json`);
       const cfg = raw ? JSON.parse(raw)?.settings?.providers : null;
       if (cfg && typeof cfg === "object") {
-        this.defaults = {
-          indiv: normalizeProviders(cfg.indiv, "indiv", DEFAULT_PROVIDERS.indiv),
-          work: normalizeProviders(cfg.work, "work", DEFAULT_PROVIDERS.work),
-        };
-        if (!this.hasCustomProviders) {
-          this.providers = {
-            indiv: [...this.defaults.indiv],
-            work: [...this.defaults.work],
-          };
-        }
+        this.defaultProviders = { ...cfg };
       }
-    } catch {
-      // Keep defaults when mod.json has no settings.providers block.
+    } catch {}
+  }
+
+  contexts() {
+    const published = shared("my.contexts")?.items;
+    if (Array.isArray(published) && published.length > 0) return published;
+    const legacyWsl = shared("my.wsl");
+    if (legacyWsl) {
+      return [
+        { id: "local", label: "Home", sub: "Win", machine: null, color: "#60a5fa" },
+        {
+          id: legacyWsl.machine || "wsl",
+          label: "Work",
+          sub: "WSL",
+          machine: legacyWsl.machine || "wsl",
+          color: "#e3814f",
+          distro: legacyWsl.distro || null,
+          home: legacyWsl.wslHome || null,
+        },
+      ];
     }
+    return [SINGLE_LOCAL_CTX];
   }
 
-  hasProvider(envKey, provider) {
-    return (this.providers[envKey] ?? []).includes(provider);
+  isMultiContext() {
+    return this.contexts().length > 1;
   }
 
-  toggleProvider(envKey, provider, cx) {
-    const order = AVAILABLE_PROVIDERS[envKey].map((item) => item.key);
-    const current = new Set(this.providers[envKey] ?? []);
+  providersFor(ctx) {
+    const fallback = ctx?.machine ? DEFAULT_REMOTE_KEYS : DEFAULT_LOCAL_KEYS;
+    const legacyKey = ctx?.machine ? "work" : "indiv";
+    const lookup = (map) => {
+      if (!map || typeof map !== "object") return undefined;
+      if (Array.isArray(map[ctx.id])) return map[ctx.id];
+      if (ctx.machine && Array.isArray(map[ctx.machine])) return map[ctx.machine];
+      if (!ctx.machine && Array.isArray(map.local)) return map.local;
+      if (Array.isArray(map[legacyKey])) return map[legacyKey];
+      return undefined;
+    };
+    const configured = lookup(this.customProviders) ?? lookup(this.defaultProviders);
+    return normalizeFor(ctx, configured, fallback);
+  }
+
+  hasProvider(ctx, key) {
+    return this.providersFor(ctx).includes(key);
+  }
+
+  toggleProvider(ctx, provider, cx) {
+    const order = availableFor(ctx).map((item) => item.key);
+    const current = new Set(this.providersFor(ctx));
     const enabling = !current.has(provider);
     if (enabling) current.add(provider);
     else current.delete(provider);
-    this.providers = {
-      ...this.providers,
-      [envKey]: order.filter((key) => current.has(key)),
-    };
-    this.hasCustomProviders = true;
-    writeStoredProviders(this.providers);
+    const next = { ...(this.customProviders ?? {}), [ctx.id]: order.filter((k) => current.has(k)) };
+    this.customProviders = next;
+    writeStoredProviders(next);
     if (enabling && cx && !checking()) {
-      if (envKey === "indiv" && provider === "codex") this.refreshCodex(cx);
-      else if (envKey === "indiv" && provider === "claude") this.refreshClaude(cx);
-      else if (envKey === "indiv" && provider === "antigravity") this.refreshAntigravity(cx);
-      else if (envKey === "work" && provider === "codex") this.refreshWslCodex(cx);
-      else if (envKey === "work" && provider === "claude") this.refreshWslClaude(cx);
+      if (!ctx.machine) {
+        if (provider === "codex") this.refreshCodex(cx);
+        else if (provider === "claude") this.refreshClaude(cx);
+        else if (provider === "antigravity") this.refreshAntigravity(cx);
+      } else if (provider === "codex") {
+        this.refreshRemoteCodex(ctx, cx);
+      } else if (provider === "claude") {
+        this.refreshRemoteClaude(ctx, cx);
+      }
     }
     cx?.notify();
   }
 
   resetProviders(cx) {
-    this.providers = {
-      indiv: [...this.defaults.indiv],
-      work: [...this.defaults.work],
-    };
-    this.hasCustomProviders = false;
+    this.customProviders = null;
     writeStoredProviders(null);
     if (cx && !checking()) {
       this.refreshSlow(cx);
@@ -204,42 +222,51 @@ export default class AgentQuota extends View {
     cx?.notify();
   }
 
-  refreshSlow(cx) {
-    if (this.hasProvider("indiv", "codex")) this.refreshCodex(cx);
-    if (this.showSplitMode() && this.hasProvider("work", "codex")) this.refreshWslCodex(cx);
-  }
-
-  refreshFast(cx) {
-    if (this.hasProvider("indiv", "claude")) this.refreshClaude(cx);
-    if (this.hasProvider("indiv", "antigravity")) this.refreshAntigravity(cx);
-    if (this.showSplitMode() && this.hasProvider("work", "claude")) this.refreshWslClaude(cx);
-  }
-
-  wslConfig() {
-    const cfg = shared("my.wsl");
-    return {
-      machine: cfg?.machine || "wsl",
-      distro: cfg?.distro || "Ubuntu",
-      wslHome: cfg?.wslHome || this.wslHome || null,
-    };
-  }
-
-  wslReady(machine) {
+  machineReady(machine) {
     return safeMachines().some((m) => m.name === machine && m.layout === "ready");
   }
 
-  async resolveWslHome(machine) {
-    const cached = this.wslConfig().wslHome;
-    if (cached) return cached;
+  async resolveRemoteHome(ctx) {
+    if (ctx.home) return ctx.home;
+    if (this.remoteHome[ctx.machine]) return this.remoteHome[ctx.machine];
     try {
-      const res = await exec("sh", ["-c", 'printf "%s" "$HOME"'], { on: machine, timeout: 5_000 });
+      const res = await exec("sh", ["-c", 'printf "%s" "$HOME"'], { on: ctx.machine, timeout: 5_000 });
       const dir = res.stdout?.trim();
       if (res.code === 0 && dir) {
-        this.wslHome = dir;
+        this.remoteHome[ctx.machine] = dir;
         return dir;
       }
     } catch {}
     return null;
+  }
+
+  refreshSlow(cx) {
+    const seen = new Set();
+    for (const ctx of this.contexts()) {
+      const key = ctx.machine ?? "__local__";
+      if (seen.has(key)) continue;
+      if (!this.hasProvider(ctx, "codex")) continue;
+      seen.add(key);
+      if (!ctx.machine) this.refreshCodex(cx);
+      else this.refreshRemoteCodex(ctx, cx);
+    }
+  }
+
+  refreshFast(cx) {
+    const seenClaude = new Set();
+    let refreshedAgy = false;
+    for (const ctx of this.contexts()) {
+      const key = ctx.machine ?? "__local__";
+      if (!ctx.machine && !refreshedAgy && this.hasProvider(ctx, "antigravity")) {
+        refreshedAgy = true;
+        this.refreshAntigravity(cx);
+      }
+      if (!seenClaude.has(key) && this.hasProvider(ctx, "claude")) {
+        seenClaude.add(key);
+        if (!ctx.machine) this.refreshClaude(cx);
+        else this.refreshRemoteClaude(ctx, cx);
+      }
+    }
   }
 
   refreshCodex(cx) {
@@ -288,77 +315,87 @@ export default class AgentQuota extends View {
     });
   }
 
-  refreshWslCodex(cx) {
+  refreshRemoteCodex(ctx, cx) {
     cx.spawn(async (cx) => {
-      const { machine } = this.wslConfig();
-      if (!this.wslReady(machine)) return;
-      const dir = await this.resolveWslHome(machine);
+      const machine = ctx.machine;
+      if (!this.machineReady(machine)) return;
+      const dir = await this.resolveRemoteHome(ctx);
       if (!dir) return;
       try {
         const result = await exec("python3", [`${dir}/.config/herdr-wsl-quota/codex-quota.py`], {
           on: machine,
           timeout: 25_000,
         });
-        this.wslCodex = JSON.parse(result.stdout);
-        this.wslCodexUnavailable = !this.wslCodex.windows.length;
+        this.remoteCodex[machine] = JSON.parse(result.stdout);
+        this.remoteCodexUnavailable[machine] = !this.remoteCodex[machine].windows.length;
       } catch {
-        this.wslCodexUnavailable = true;
+        this.remoteCodexUnavailable[machine] = true;
       }
       cx.notify();
     });
   }
 
-  refreshWslClaude(cx) {
+  refreshRemoteClaude(ctx, cx) {
     cx.spawn(async (cx) => {
-      const { machine } = this.wslConfig();
-      if (!this.wslReady(machine)) return;
-      const dir = await this.resolveWslHome(machine);
+      const machine = ctx.machine;
+      if (!this.machineReady(machine)) return;
+      const dir = await this.resolveRemoteHome(ctx);
       if (!dir) return;
       try {
         const raw = await readTextFile(`${dir}/.cache/herdr-agent-quota/claude.json`, { on: machine });
-        this.wslClaude = raw ? JSON.parse(raw) : null;
+        this.remoteClaude[machine] = raw ? JSON.parse(raw) : null;
       } catch {
-        this.wslClaude = null;
+        this.remoteClaude[machine] = null;
       }
       try {
         const profile = await readTextFile(`${dir}/.claude.json`, { on: machine });
-        this.wslClaudePlan = profile ? JSON.parse(profile).oauthAccount?.planDisplayName : null;
+        this.remoteClaudePlan[machine] = profile ? JSON.parse(profile).oauthAccount?.planDisplayName : null;
       } catch {
-        this.wslClaudePlan = null;
+        this.remoteClaudePlan[machine] = null;
       }
       cx.notify();
     });
   }
 
-  activeTarget() {
-    const ctx = shared("my.context");
-    if (ctx !== this.lastContext) {
-      this.lastContext = ctx;
-      this.manualTarget = null;
+  activeContext() {
+    const items = this.contexts();
+    const raw = shared("my.context");
+    if (raw !== this.lastSharedContext) {
+      this.lastSharedContext = raw;
+      this.manualContextId = null;
     }
-    if (this.manualTarget) return this.manualTarget;
-    if (ctx === "work") return "work";
-    if (ctx === "indiv") return "indiv";
-    if (ctx === "all") {
+    if (this.manualContextId) {
+      const manual = items.find((c) => c.id === this.manualContextId);
+      if (manual) return manual;
+    }
+    if (raw === "indiv") return items.find((c) => !c.machine) ?? items[0];
+    if (raw === "work") return items.find((c) => Boolean(c.machine)) ?? items[0];
+    if (raw && raw !== "all") {
+      const exact = items.find((c) => c.id === raw);
+      if (exact) return exact;
+    }
+    if (raw === "all") {
       const activeSpace = safeSpaces().find((s) => s.active);
-      return activeSpace?.machine ? "work" : "indiv";
+      if (activeSpace) {
+        const matched = items.find((c) => (c.machine ?? null) === (activeSpace.machine ?? null));
+        if (matched) return matched;
+      }
     }
-    return "indiv";
+    return items[0];
   }
 
-  showSplitMode() {
-    const ctx = shared("my.context");
-    return ctx === "all" || ctx === "indiv" || ctx === "work" || Boolean(shared("my.wsl"));
-  }
-
-  configMenu(t, splitMode) {
+  configMenu(t, multi) {
     if (typeof Popover === "undefined" || typeof svg !== "function") return null;
-    const section = (envKey, headingLabel) => {
-      const meta = ENV_META[envKey];
-      const items = AVAILABLE_PROVIDERS[envKey].map(({ key, label, icon }) => {
-        const on = this.hasProvider(envKey, key);
+    const items = this.contexts();
+
+    const section = (ctx) => {
+      const heading = multi
+        ? `${ctx.label}${ctx.sub && ctx.sub !== ctx.label ? ` · ${ctx.sub}` : ""}`
+        : "Usage cards";
+      const rows = availableFor(ctx).map(({ key, label, icon }) => {
+        const on = this.hasProvider(ctx, key);
         return h_flex()
-          .id(`quota-opt-${envKey}-${key}`)
+          .id(`quota-opt-${ctx.id}-${key}`)
           .h(28)
           .px(8)
           .gap(8)
@@ -368,7 +405,7 @@ export default class AgentQuota extends View {
           .text_size(12)
           .text_color(on ? t.foreground : t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => this.toggleProvider(envKey, key, cx))
+          .on_click((_e, cx) => this.toggleProvider(ctx, key, cx))
           .child(image(icon).w(14).h(14).flex_none())
           .child(div().flex_1().child(label))
           .when(on, (el) =>
@@ -382,15 +419,15 @@ export default class AgentQuota extends View {
           .pb(2)
           .gap(6)
           .items_center()
-          .when(splitMode, (el) => el.child(div().size(6).rounded(3).flex_none().bg(meta.dot)))
-          .child(div().text_size(11).font_medium().text_color(t.dim).child(headingLabel)),
-        ...items,
+          .when(multi, (el) => el.child(div().size(6).rounded(3).flex_none().bg(ctx.color)))
+          .child(div().text_size(11).font_medium().text_color(t.dim).child(heading)),
+        ...rows,
       ];
     };
 
     const body = v_flex()
       .id("quota-config-body")
-      .w(196)
+      .w(204)
       .p(5)
       .gap(1)
       .rounded(8)
@@ -405,31 +442,31 @@ export default class AgentQuota extends View {
           this.menuOpen = false;
           cx.notify();
         }),
-      )
-      .children(section("indiv", splitMode ? ENV_META.indiv.label : "Usage cards"))
-      .when(splitMode, (el) =>
-        el
-          .child(div().my(4).border_t(1).border_color(t.border))
-          .children(section("work", ENV_META.work.label)),
-      )
-      .when(this.hasCustomProviders, (el) =>
-        el
-          .child(div().my(4).border_t(1).border_color(t.border))
-          .child(
-            h_flex()
-              .id("quota-opt-reset")
-              .h(26)
-              .px(8)
-              .items_center()
-              .rounded(6)
-              .cursor_pointer()
-              .text_size(11.5)
-              .text_color(t.dim)
-              .hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .on_click((_e, cx) => this.resetProviders(cx))
-              .child("Reset to defaults"),
-          ),
       );
+
+    items.forEach((ctx, idx) => {
+      if (idx > 0) body.child(div().my(4).border_t(1).border_color(t.border));
+      body.children(section(ctx));
+    });
+
+    if (this.customProviders) {
+      body
+        .child(div().my(4).border_t(1).border_color(t.border))
+        .child(
+          h_flex()
+            .id("quota-opt-reset")
+            .h(26)
+            .px(8)
+            .items_center()
+            .rounded(6)
+            .cursor_pointer()
+            .text_size(11.5)
+            .text_color(t.dim)
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => this.resetProviders(cx))
+            .child("Reset to defaults"),
+        );
+    }
 
     const trigger = h_flex()
       .id("quota-config-trigger")
@@ -457,14 +494,18 @@ export default class AgentQuota extends View {
     return this.menuFocus ? pop.track_focus(this.menuFocus) : pop;
   }
 
-  contextHeader(target, splitMode, t) {
-    const meta = ENV_META[target];
-    const tab = (id, label, envKey) => {
-      const on = target === envKey;
+  contextHeader(activeCtx, multi, t) {
+    const items = this.contexts();
+    const title = multi
+      ? `${activeCtx.label}${activeCtx.sub && activeCtx.sub !== activeCtx.label ? ` · ${activeCtx.sub}` : ""}`
+      : "Usage";
+    const tab = (ctx) => {
+      const on = activeCtx.id === ctx.id;
+      const short = ctx.sub || ctx.label;
       return div()
-        .id(id)
+        .id(`quota-pick-${ctx.id}`)
         .flex_none()
-        .px(6)
+        .px(5)
         .h(16)
         .rounded(4)
         .bg(on ? t.selected : t.chrome)
@@ -474,14 +515,15 @@ export default class AgentQuota extends View {
         .flex()
         .items_center()
         .cursor_pointer()
+        .tooltip(`${ctx.label} usage`)
         .hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
         .on_click((_e, cx) => {
-          this.manualTarget = envKey;
+          this.manualContextId = ctx.id;
           cx.notify();
         })
-        .child(label);
+        .child(short);
     };
-    const menu = this.configMenu(t, splitMode);
+    const menu = this.configMenu(t, multi);
     return h_flex()
       .id("quota-env-header")
       .flex_none()
@@ -490,7 +532,7 @@ export default class AgentQuota extends View {
       .px(2)
       .gap(6)
       .items_center()
-      .when(splitMode, (el) => el.child(div().size(6).rounded(3).flex_none().bg(meta.dot)))
+      .when(multi, (el) => el.child(div().size(6).rounded(3).flex_none().bg(activeCtx.color)))
       .child(
         div()
           .flex_1()
@@ -499,13 +541,13 @@ export default class AgentQuota extends View {
           .text_size(11)
           .font_medium()
           .text_color(t.muted)
-          .child(splitMode ? meta.label : "Usage"),
+          .child(title),
       )
       .child(
         h_flex()
           .gap(2)
           .items_center()
-          .when(splitMode, (el) => el.child(tab("quota-pick-indiv", "Win", "indiv")).child(tab("quota-pick-work", "WSL", "work")))
+          .when(multi, (el) => el.children(items.slice(0, 3).map(tab)))
           .when(Boolean(menu), (el) => el.child(menu)),
       );
   }
@@ -543,20 +585,22 @@ export default class AgentQuota extends View {
         .child(div().text_size(10.5).text_color(t.muted).child(status)));
   }
 
-  cardsFor(target, compact) {
-    const list = this.providers[target] ?? [];
-    const { machine } = this.wslConfig();
-    const wslOffline = target === "work" && !this.wslReady(machine) && !this.wslCodex && !this.wslClaude;
-    const isWork = target === "work";
+  cardsFor(ctx, compact) {
+    const list = this.providersFor(ctx);
+    const machine = ctx.machine;
+    const isRemote = Boolean(machine);
+    const remoteCodex = isRemote ? this.remoteCodex[machine] : null;
+    const remoteClaude = isRemote ? this.remoteClaude[machine] : null;
+    const offline = isRemote && !this.machineReady(machine) && !remoteCodex && !remoteClaude;
     const cards = [];
     for (const key of list) {
       if (key === "codex") {
         cards.push(
           this.row(
             "Codex",
-            isWork ? this.wslCodex?.plan : this.codex?.plan,
-            isWork ? this.wslCodex : this.codex,
-            isWork ? wslOffline || this.wslCodexUnavailable : this.codexUnavailable,
+            isRemote ? remoteCodex?.plan : this.codex?.plan,
+            isRemote ? remoteCodex : this.codex,
+            isRemote ? offline || Boolean(this.remoteCodexUnavailable[machine]) : this.codexUnavailable,
             "icons/codex.svg",
             compact,
           ),
@@ -565,14 +609,14 @@ export default class AgentQuota extends View {
         cards.push(
           this.row(
             "Claude",
-            isWork ? this.wslClaudePlan : this.claudePlan,
-            isWork ? this.wslClaude : this.claude,
-            isWork ? wslOffline : false,
+            isRemote ? this.remoteClaudePlan[machine] : this.claudePlan,
+            isRemote ? remoteClaude : this.claude,
+            isRemote ? offline : false,
             "icons/claude.svg",
             compact,
           ),
         );
-      } else if (key === "antigravity" && !isWork) {
+      } else if (key === "antigravity" && !isRemote) {
         cards.push(
           this.row(
             "Antigravity",
@@ -591,12 +635,12 @@ export default class AgentQuota extends View {
   render() {
     const t = theme();
     const collapsed = shared("sidebar.collapsed") === true;
-    const splitMode = this.showSplitMode();
+    const multi = this.isMultiContext();
     const hasPopover = typeof Popover !== "undefined" && typeof svg === "function";
-    const withHeader = splitMode || hasPopover;
-    const target = splitMode ? this.activeTarget() : "indiv";
-    const compact = withHeader && (this.providers[target]?.length ?? 0) >= 3;
-    const cards = this.cardsFor(target, compact);
+    const withHeader = multi || hasPopover;
+    const activeCtx = this.activeContext();
+    const compact = withHeader && this.providersFor(activeCtx).length >= 3;
+    const cards = this.cardsFor(activeCtx, compact);
 
     const root = v_flex()
       .size_full()
@@ -608,7 +652,7 @@ export default class AgentQuota extends View {
       .gap(withHeader ? 4 : 6);
 
     if (withHeader && !collapsed) {
-      root.child(this.contextHeader(target, splitMode, t));
+      root.child(this.contextHeader(activeCtx, multi, t));
     }
     if (!cards.length && !collapsed) {
       return root.child(

@@ -16,33 +16,51 @@ import {
 
 const LEVEL_META = {
   error: { color: (t) => t.blocked, pill: "Needs you" },
-  warning: { color: () => "#f59e0b", pill: "Attention" },
+  warning: { color: () => "#e3814f", pill: "Attention" },
   success: { color: (t) => t.done, pill: "Done" },
   info: { color: (t) => t.accent, pill: "Info" },
 };
 
-const ENV_BADGE = {
-  work: { text: "Work · WSL", color: "#fbbf24", bg: "#f59e0b22" },
-  indiv: { text: "Indiv · Win", color: "#93c5fd", bg: "#60a5fa1e" },
-};
+const FALLBACK_CONTEXTS = [
+  { id: "local", label: "Indiv", sub: "Win", machine: null, color: "#60a5fa" },
+  { id: "wsl", label: "Work", sub: "WSL", machine: "wsl", color: "#e3814f" },
+];
+
+function contextItems() {
+  const published = shared("my.contexts")?.items;
+  return Array.isArray(published) && published.length ? published : FALLBACK_CONTEXTS;
+}
 
 function detectContext(p) {
+  const items = contextItems();
+  const findByMachine = (machine) => items.find((c) => (c.machine ?? null) === (machine ?? null)) ?? null;
   const args = p?.action?.args ?? {};
   const target = String(args.pane ?? args.terminal ?? args.id ?? "");
-  const wslMachine = shared("my.wsl")?.machine ?? "wsl";
-  if (target.startsWith(`${wslMachine}/`)) return "work";
+
+  if (target.includes("/")) {
+    const machine = target.split("/")[0];
+    const matched = findByMachine(machine);
+    if (matched) return matched;
+  }
+
   const allSpaces = spaces();
   const matchedSpace = allSpaces.find((s) => s.id === target);
-  if (matchedSpace) return matchedSpace.machine ? "work" : "indiv";
+  if (matchedSpace) return findByMachine(matchedSpace.machine ?? null);
+
   const matchedAgent = agents().find((a) => a.pane === target || a.address === target);
   if (matchedAgent) {
     const sp = allSpaces.find((s) => s.id === matchedAgent.space);
-    if (sp) return sp.machine ? "work" : "indiv";
-    return matchedAgent.address.includes("/") ? "work" : "indiv";
+    if (sp) return findByMachine(sp.machine ?? null);
+    const machine = matchedAgent.address.includes("/") ? matchedAgent.address.split("/")[0] : null;
+    return findByMachine(machine);
   }
+
   const combined = `${p?.title ?? ""} ${p?.body ?? ""}`;
-  const escapedMachine = wslMachine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (new RegExp(`\\b${escapedMachine}\\b`, "i").test(combined)) return "work";
+  for (const item of items) {
+    if (!item.machine) continue;
+    const escaped = item.machine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escaped}\\b`, "i").test(combined)) return item;
+  }
   return null;
 }
 
@@ -81,8 +99,9 @@ export default class MyToast extends View {
     const level = p.level ?? "info";
     if (!this.osNotified && (level === "error" || level === "warning" || level === "success")) {
       this.osNotified = true;
-      const env = detectContext(p);
-      const prefix = env ? `[${ENV_BADGE[env].text}] ` : "";
+      const ctx = detectContext(p);
+      const tag = ctx ? `${ctx.label}${ctx.sub && ctx.sub !== ctx.label ? ` · ${ctx.sub}` : ""}` : null;
+      const prefix = tag ? `[${tag}] ` : "";
       sendWindowsToast(`${prefix}${p.title ?? "Herdr"}`, p.body ?? "");
     }
   }
@@ -93,8 +112,8 @@ export default class MyToast extends View {
     const level = p.level ?? "info";
     const meta = LEVEL_META[level] ?? LEVEL_META.info;
     const accent = meta.color(t);
-    const env = detectContext(p);
-    const envBadge = env ? ENV_BADGE[env] : null;
+    const ctx = detectContext(p);
+    const ctxText = ctx ? `${ctx.label}${ctx.sub && ctx.sub !== ctx.label ? ` · ${ctx.sub}` : ""}` : null;
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
     const command = login ? `hc machine login ${login[1]}` : null;
     const hasAction = Boolean(p.action?.name);
@@ -120,12 +139,12 @@ export default class MyToast extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click(() => {
-        if (env) {
+        if (ctx) {
           const current = shared("my.context");
-          if ((current === "work" && env === "indiv") || (current === "indiv" && env === "work")) {
-            setShared("my.context", env);
+          if (current && current !== "all" && current !== ctx.id) {
+            setShared("my.context", ctx.id);
             try {
-              localStorage.setItem("my.context", env);
+              localStorage.setItem("my.context", ctx.id);
             } catch {}
           }
         }
@@ -160,20 +179,20 @@ export default class MyToast extends View {
                   .items_center()
                   .child(meta.pill),
               )
-              .when(Boolean(envBadge), (el) =>
+              .when(Boolean(ctxText), (el) =>
                 el.child(
                   div()
                     .flex_none()
                     .px(5)
                     .h(16)
                     .rounded(4)
-                    .bg(envBadge.bg)
+                    .bg(`${ctx.color}22`)
                     .text_size(10)
                     .font_semibold()
-                    .text_color(envBadge.color)
+                    .text_color(ctx.color)
                     .flex()
                     .items_center()
-                    .child(envBadge.text),
+                    .child(ctxText),
                 ),
               )
               .child(div().flex_1())

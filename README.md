@@ -83,15 +83,18 @@ The installer copies the layout, keybindings, app settings, and mods, and select
 
 By default the installer preserves any existing Claude Code status line alongside the quota collector. For Antigravity CLI, it enables `statusLine` collection while keeping the built-in status line (`stack_with_default: true`) and rendering active model, reasoning effort, execution mode/sandbox state, context window usage, and Git branch below it (or wrapping an existing custom status line command), and fills in unset recommended defaults (`$schema`, `agentMode: "auto"`, `enableTerminalSandbox: true`, `effort: "medium"`, `useG1Credits: true`).
 
-## Work (WSL) / Indiv (Windows) UI & alerts (`windows-wsl` profile)
+## Multi-context UI & alerts (`windows-wsl` profile)
 
-- **`Indiv` (Windows / Blue)**: Shows local Windows spaces, agents, and Windows usage cards.
-- **`Work` (WSL / Amber)**: Shows WSL spaces, agents, WSL keepalive/reconnect, and WSL usage cards (separate Claude/Codex logins).
+Contexts are defined as an extensible list in `herdr/profiles/windows-wsl/app/mods/context-bar/mod.json` (default: **`Home`** for local Windows + **`Work`** for WSL), and any additional Herdr machines you add automatically appear too:
+
+- **Edit name & color in the UI**: Right-click or double-click any tab (`All`, `Home`, `Work`, ...) in the top switcher to rename it or change its accent color (saved in `localStorage`; leave name blank to restore the default).
+- **Add contexts in the UI**: Click **`+`** on the right of the switcher to add a new context bound to a local or remote/WSL machine (with custom name & color, and a `Remove` button when editing custom contexts).
 - **Shortcuts**:
-  - `Alt+W`: Toggle between `Indiv` and `Work`
-  - `Alt+Shift+A` / `Alt+Shift+I` / `Alt+Shift+W`: Switch to `All` / `Indiv` / `Work`
-  - `Ctrl+Shift+M`: Open a new WSL Work space
-- **Cross-context alerts**: Blocked (`Needs you`) and cross-context finished (`Done`) agents appear as count pills on `Indiv`/`Work`, as compact rows above the sidebar list, as clickable pills in the bottom `context-status` bar, and via `my-toast` (plus a Windows desktop toast when Herdr is unfocused).
+  - `Alt+W`: Cycle through contexts
+  - `Alt+Shift+A`: Switch to `All`
+  - `Alt+Shift+1` / `2` / `3`: Jump directly to context 1 / 2 / 3 (`Alt+Shift+I` / `Alt+Shift+W` kept as aliases for 1 / 2)
+  - `Ctrl+Shift+M`: Open a new space on the active (or first ready) remote/WSL context
+- **Cross-context alerts**: Blocked (`Needs you`) and cross-context finished (`Done`) agents appear as count pills on their context tab, as compact rows above the sidebar list, as clickable pills in the bottom `context-status` bar, and via `my-toast` (plus a Windows desktop toast when Herdr is unfocused).
 
 ## Usage cards & provider picker
 

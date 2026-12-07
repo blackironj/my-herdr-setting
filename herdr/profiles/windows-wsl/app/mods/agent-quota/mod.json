@@ -3,8 +3,8 @@
   "title": "Agent Quota",
   "settings": {
     "providers": {
-      "indiv": ["codex", "claude", "antigravity"],
-      "work": ["claude"]
+      "local": ["codex", "claude", "antigravity"],
+      "wsl": ["claude"]
     }
   }
 }
