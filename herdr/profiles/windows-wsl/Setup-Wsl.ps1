@@ -70,7 +70,7 @@ foreach ($file in $quotaFiles) {
     $srcPath = Join-Path $wslSrcDir $file
     $content = [IO.File]::ReadAllText($srcPath).Replace("`r`n", "`n")
     $b64 = [Convert]::ToBase64String($utf8.GetBytes($content))
-    const dest = "$wslHome/.config/herdr-wsl-quota/$file"
+    $dest = "$wslHome/.config/herdr-wsl-quota/$file"
     $null = Invoke-WslText @('-d', $Distro, '-e', 'python3', '-c', 'import base64, os, pathlib, sys; p=pathlib.Path(sys.argv[1]); p.write_bytes(base64.b64decode(sys.argv[2])); os.chmod(p, 0o755)', $dest, $b64)
 }
 
@@ -124,6 +124,67 @@ else:
 $patchB64 = [Convert]::ToBase64String($utf8.GetBytes($patchPy.Replace("`r`n", "`n")))
 & wsl.exe -d $Distro -e python3 -c "import base64; exec(base64.b64decode('$patchB64'))" $withoutHudFlag | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Failed to update WSL Claude Code settings.json.' }
+
+Write-Output "==> Installing WSL lazy-restore engine & hooks"
+$null = Invoke-WslText @('-d', $Distro, '-e', 'sh', '-c', 'mkdir -p "$HOME/.config/herdr-wsl-revive" "$HOME/.local/state/herdr-wsl-revive/claims"')
+$reviveSrc = Join-Path $wslSrcDir 'revive-wsl.py'
+$reviveB64 = [Convert]::ToBase64String($utf8.GetBytes([IO.File]::ReadAllText($reviveSrc).Replace("`r`n", "`n")))
+$reviveDest = "$wslHome/.config/herdr-wsl-revive/revive-wsl.py"
+$null = Invoke-WslText @('-d', $Distro, '-e', 'python3', '-c', 'import base64, os, pathlib, sys; p=pathlib.Path(sys.argv[1]); p.write_bytes(base64.b64decode(sys.argv[2])); os.chmod(p, 0o755)', $reviveDest, $reviveB64)
+
+$reviveHooksPy = @'
+import json, os, shutil, time
+
+script = os.path.expanduser("~/.config/herdr-wsl-revive/revive-wsl.py")
+quoted = "'" + script.replace("'", "'\"'\"'") + "'"
+
+def patch_hooks(path, agent, use_matcher):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = json.load(open(path, "r", encoding="utf-8")) if os.path.exists(path) else {}
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+    before = json.dumps(data, sort_keys=True)
+    cmd = f"python3 {quoted} hook --agent {agent}"
+    for event, timeout in (("SessionStart", 15), ("SessionEnd", 3)):
+        groups = hooks.get(event)
+        if not isinstance(groups, list):
+            groups = []
+        cleaned = []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            entries = [
+                h for h in (group.get("hooks") or [])
+                if isinstance(h, dict) and "herdr-wsl-revive/revive-wsl.py" not in str(h.get("command") or "")
+            ]
+            if entries:
+                cleaned.append({**group, "hooks": entries})
+        entry = {"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]}
+        if use_matcher:
+            entry = {"matcher": "", **entry}
+        cleaned.append(entry)
+        hooks[event] = cleaned
+    data["hooks"] = hooks
+    after = json.dumps(data, sort_keys=True)
+    if before != after:
+        if os.path.exists(path):
+            backup = f"{path}.herdr-revive-backup-{time.strftime('%Y%m%d-%H%M%S')}"
+            shutil.copy2(path, backup)
+            print(f"    Backed up {path} to {backup}")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        print(f"    Updated {agent} revive hooks in {path}")
+    else:
+        print(f"    {agent} revive hooks in {path} already up to date")
+
+patch_hooks(os.path.expanduser("~/.claude/settings.json"), "claude", True)
+patch_hooks(os.path.expanduser("~/.codex/hooks.json"), "codex", False)
+'@
+$reviveHooksB64 = [Convert]::ToBase64String($utf8.GetBytes($reviveHooksPy.Replace("`r`n", "`n")))
+& wsl.exe -d $Distro -e python3 -c "import base64; exec(base64.b64decode('$reviveHooksB64'))" | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Failed to configure WSL lazy-restore hooks.' }
 
 Write-Output "==> Writing context-bar config.json"
 $configDir = Join-Path $app 'mods/context-bar'

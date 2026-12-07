@@ -12,6 +12,9 @@ const installScript = fileURLToPath(new URL("../Install.ps1", import.meta.url));
 const wslCollector = fileURLToPath(
   new URL("../profiles/windows-wsl/wsl/claude-statusline.py", import.meta.url),
 );
+const wslRevive = fileURLToPath(
+  new URL("../profiles/windows-wsl/wsl/revive-wsl.py", import.meta.url),
+);
 const quotaMod = fileURLToPath(new URL("../app/mods/agent-quota/main.js", import.meta.url));
 const contextHelper = fileURLToPath(
   new URL("../app/mods/better-sidebar/views/context.js", import.meta.url),
@@ -341,4 +344,54 @@ test("WSL claude-statusline.py collects 5h and weekly windows and ignores empty 
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test("WSL revive-wsl.py classifies states and guards against typing into running agents", (t) => {
+  let pythonBin = null;
+  for (const candidate of ["python3", "python"]) {
+    try {
+      execFileSync(candidate, ["--version"], { stdio: "ignore" });
+      pythonBin = candidate;
+      break;
+    } catch {}
+  }
+  if (!pythonBin) {
+    t.skip("python not available on host PATH");
+    return;
+  }
+
+  const checkScript = `
+import importlib.util, json
+spec = importlib.util.spec_from_file_location("revive_wsl", ${JSON.stringify(wslRevive)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+rec = mod.read_record({
+  "revive.agent": "claude",
+  "revive.session": "abc-123",
+  "revive.cwd": "/home/dev/app",
+  "revive.shell": "100",
+  "revive.since": "Mon Jan 1 00:00:00 2026",
+  "revive.auto": "on",
+})
+assert rec["agent"] == "claude"
+assert mod.state_of(rec, "claude", 200, "Tue Jan 2 00:00:00 2026") == "running"
+assert mod.state_of(rec, None, 200, "Tue Jan 2 00:00:00 2026") == "lost"
+assert mod.state_of(rec, None, 100, "Mon Jan 1 00:00:00 2026") == "ended"
+resumed_rec = {**rec, "resumed": {"pid": 200, "since": "Tue Jan 2 00:00:00 2026"}}
+assert mod.state_of(resumed_rec, None, 200, "Tue Jan 2 00:00:00 2026") == "resumed"
+
+# Descendant agent detection prevents typing resume command into an already-booting claude process.
+table = {
+  200: {"pid": 200, "ppid": 1, "since": "Tue Jan 2 00:00:00 2026", "argv": ["-zsh"]},
+  201: {"pid": 201, "ppid": 200, "since": "Tue Jan 2 00:00:01 2026", "argv": ["/home/dev/.local/bin/claude", "--resume", "abc-123"]},
+}
+term = {"pid": 200, "foreground": {"pid": 200, "argv": ["-zsh"]}}
+assert mod.live_agent_in_terminal(term, table) == "claude"
+assert mod.is_oneshot("claude", ["claude", "-p", "hello"]) is True
+assert mod.is_oneshot("claude", ["claude", "--resume", "abc-123"]) is False
+print("REVIVE_WSL_OK")
+`;
+  const out = execFileSync(pythonBin, ["-c", checkScript], { encoding: "utf8" });
+  assert.match(out, /REVIVE_WSL_OK/);
 });

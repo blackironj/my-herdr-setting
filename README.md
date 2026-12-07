@@ -107,9 +107,11 @@ Contexts are defined as an extensible list in `herdr/profiles/windows-wsl/app/mo
 
 ## Lazy Desktop session recovery
 
-The installer merges SessionStart and SessionEnd hooks into Claude Code settings and Codex hooks, merges `revive` SessionStart and Stop hooks into Antigravity CLI's global `hooks.json`, and configures the Desktop's Codex menu launcher with `--no-daemon --enable hooks`. After a reboot or lost core, `my-main` resumes recorded local conversations only in the selected space, one at a time, deferring remaining tabs when you switch spaces. Remote/WSL machines are outside this module's scope.
+The installer merges SessionStart and SessionEnd hooks into Claude Code settings and Codex hooks, merges `revive` SessionStart and Stop hooks into Antigravity CLI's global `hooks.json`, and configures the Desktop's Codex menu launcher with `--no-daemon --enable hooks`. After a reboot or lost core, `my-main` resumes recorded conversations only in the selected space, one at a time, deferring remaining tabs when you switch spaces. Before sending any resume command, the restore helper checks the shell's live child processes so it never types a resume command into an agent that is already starting or running.
 
-Recovery uses a pinned [Revive engine](https://github.com/dmazlum/herdr-revive), with provenance and local changes documented under `herdr/app/mods/lazy-restore/vendor/UPSTREAM.md`.
+With `-Profile windows-wsl`, `Setup-Wsl.ps1` also installs a Python 3 lazy-restore engine (`~/.config/herdr-wsl-revive/revive-wsl.py`) and merges `SessionStart`/`SessionEnd` hooks into WSL `~/.claude/settings.json` and `~/.codex/hooks.json` (preserving existing hooks) so WSL spaces recover lazily on space selection too.
+
+Recovery on the local host uses a pinned [Revive engine](https://github.com/dmazlum/herdr-revive), with provenance and local changes documented under `herdr/app/mods/lazy-restore/vendor/UPSTREAM.md`.
 
 ## Paths and backups
 
