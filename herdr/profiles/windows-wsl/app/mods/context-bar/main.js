@@ -71,13 +71,13 @@ export default class ContextBar extends View {
     this.lastTitle = null;
     this.lastSpaceByCtx = { indiv: null, work: null };
 
+    if (checking()) return;
+
     const saved = localStorage.getItem("my.context");
     const current = shared("my.context");
     if (!CONTEXTS.includes(current)) {
       setShared("my.context", CONTEXTS.includes(saved) ? saved : "all");
     }
-
-    if (checking()) return;
 
     cx.spawn(async (cx) => {
       try {

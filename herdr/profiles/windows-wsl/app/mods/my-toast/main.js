@@ -41,12 +41,14 @@ function detectContext(p) {
     return matchedAgent.address.includes("/") ? "work" : "indiv";
   }
   const combined = `${p?.title ?? ""} ${p?.body ?? ""}`;
-  if (new RegExp(`\\b${wslMachine}\\b`, "i").test(combined)) return "work";
+  const escapedMachine = wslMachine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`\\b${escapedMachine}\\b`, "i").test(combined)) return "work";
   return null;
 }
 
 function escapeXml(text) {
   return String(text ?? "")
+    .replace(/[\r\n]+/g, " ")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

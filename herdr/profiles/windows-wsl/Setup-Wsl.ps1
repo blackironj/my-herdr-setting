@@ -70,8 +70,8 @@ foreach ($file in $quotaFiles) {
     $srcPath = Join-Path $wslSrcDir $file
     $content = [IO.File]::ReadAllText($srcPath).Replace("`r`n", "`n")
     $b64 = [Convert]::ToBase64String($utf8.GetBytes($content))
-    $dest = "$wslHome/.config/herdr-wsl-quota/$file"
-    $null = Invoke-WslText @('-d', $Distro, '-e', 'python3', '-c', "import base64, os; p='$dest'; open(p,'wb').write(base64.b64decode('$b64')); os.chmod(p, 0o755)")
+    const dest = "$wslHome/.config/herdr-wsl-quota/$file"
+    $null = Invoke-WslText @('-d', $Distro, '-e', 'python3', '-c', 'import base64, os, pathlib, sys; p=pathlib.Path(sys.argv[1]); p.write_bytes(base64.b64decode(sys.argv[2])); os.chmod(p, 0o755)', $dest, $b64)
 }
 
 Write-Output "==> Configuring WSL Claude Code statusLine (preserving existing HUD)"
