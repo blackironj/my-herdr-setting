@@ -2,13 +2,30 @@
   "id": "root",
   "cloned_from": {
     "name": "main",
-    "version": "0.1.16"
+    "version": "0.1.23"
   },
   "type": "row",
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ],
+  "background": "chrome",
+  "terminal_padding": [
+    6,
+    18
+  ],
   "children": [
     {
       "id": "sidebar",
       "type": "column",
+      "size": {
+        "px": 280
+      },
+      "min": 44,
+      "max": 480,
+      "background": "chrome",
+      "resizable": false,
       "children": [
         {
           "id": "brand",
@@ -35,7 +52,7 @@
                 }
               },
               "size": {
-                "weight": 0.73500544
+                "weight": 1
               },
               "min": 90
             }
@@ -44,18 +61,22 @@
         {
           "id": "lazy-restore",
           "type": "block",
-          "size": { "px": 22 },
-          "content": { "mod": "lazy-restore" }
+          "size": {
+            "px": 22
+          },
+          "content": {
+            "mod": "lazy-restore"
+          }
         },
         {
+          "id": "agent-quota",
           "type": "block",
           "size": {
             "px": 258
           },
           "content": {
             "mod": "agent-quota"
-          },
-          "id": "agent-quota"
+          }
         },
         {
           "id": "sidebar-footer",
@@ -67,129 +88,153 @@
             }
           },
           "size": {
-            "px": 69
+            "px": 66
           }
         }
-      ],
-      "size": {
-        "px": 288.0
-      },
-      "min": 44,
-      "max": 480,
-      "background": "chrome",
-      "resizable": false
+      ]
     },
     {
       "id": "work",
       "type": "column",
+      "resizable": false,
       "children": [
         {
           "id": "tabs",
           "type": "block",
-          "content": {
-            "mod": "tabs"
-          },
           "size": {
-            "px": 42
+            "px": 46
           },
-          "window_drag": true
+          "window_drag": true,
+          "content": {
+            "mod": "sheet-tabs"
+          }
         },
         {
           "id": "work-body",
           "type": "row",
+          "resizable": false,
           "children": [
             {
-              "id": "main",
-              "type": "block",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "pane"
-                    },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
-                  },
-                  "background": "background",
-                  "border": {
-                    "width": 1,
-                    "color": "border"
-                  },
-                  "focus": {
-                    "width": 1,
-                    "color": "accent"
-                  },
-                  "radius": 10,
-                  "gap": 8,
-                  "lone": true
-                }
-              }
+              "id": "sheet-left-margin",
+              "type": "row",
+              "size": {
+                "px": 8
+              },
+              "hidden": true,
+              "children": []
             },
             {
-              "id": "panel",
-              "type": "column",
+              "id": "sheet",
+              "type": "row",
+              "background": "background",
+              "corners": {
+                "radii": [
+                  11,
+                  11,
+                  11,
+                  11
+                ],
+                "outside": "chrome"
+              },
+              "divider": {
+                "width": 1,
+                "color": "border"
+              },
               "children": [
                 {
-                  "id": "panel-body",
-                  "type": "stack",
-                  "children": [
-                    {
-                      "id": "files",
-                      "type": "block",
-                      "content": {
-                        "mod": "files"
-                      }
-                    },
-                    {
-                      "id": "changes",
-                      "type": "block",
-                      "content": {
-                        "mod": "changes"
+                  "id": "main",
+                  "type": "block",
+                  "background": "border",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 1,
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "background"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "focus_lone": false,
+                      "veil": 0.15,
+                      "lone": true,
+                      "header": {
+                        "content": {
+                          "mod": "sheet-pane"
+                        },
+                        "program_background": true,
+                        "height": 32
                       }
                     }
+                  }
+                },
+                {
+                  "id": "panel",
+                  "type": "column",
+                  "hidden": true,
+                  "size": {
+                    "px": 368
+                  },
+                  "min": 280,
+                  "max": 900,
+                  "padding": [
+                    1,
+                    0
                   ],
-                  "active": "changes"
+                  "children": [
+                    {
+                      "id": "panel-body",
+                      "type": "stack",
+                      "active": "changes",
+                      "children": [
+                        {
+                          "id": "files",
+                          "type": "block",
+                          "content": {
+                            "mod": "files",
+                            "props": {
+                              "bare": true
+                            }
+                          }
+                        },
+                        {
+                          "id": "changes",
+                          "type": "block",
+                          "content": {
+                            "mod": "changes",
+                            "props": {
+                              "bare": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
                 }
-              ],
+              ]
+            },
+            {
+              "id": "sheet-right-margin",
+              "type": "row",
               "size": {
-                "px": 368
+                "px": 8
               },
-              "min": 280,
-              "max": 900,
-              "hidden": true
+              "children": []
             }
-          ],
-          "padding": 8,
-          "gap": 8
+          ]
         },
         {
-          "id": "status",
-          "type": "block",
-          "content": {
-            "mod": "workspace-status"
-          },
+          "id": "work-bottom",
+          "type": "row",
           "size": {
-            "px": 28
-          }
+            "px": 8
+          },
+          "children": []
         }
-      ],
-      "resizable": false
+      ]
     }
-  ],
-  "background": "canvas",
-  "terminal_padding": [
-    14,
-    12
-  ],
-  "divider": {
-    "width": 1,
-    "color": "border"
-  },
-  "titlebar": "none",
-  "traffic_lights": [
-    12,
-    16
   ]
 }

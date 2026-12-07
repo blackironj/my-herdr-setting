@@ -1,0 +1,10 @@
+{
+  "place": "none",
+  "title": "Agent Quota",
+  "settings": {
+    "providers": {
+      "indiv": ["codex", "claude", "antigravity"],
+      "work": ["claude"]
+    }
+  }
+}
