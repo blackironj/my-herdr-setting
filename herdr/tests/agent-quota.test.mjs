@@ -18,8 +18,26 @@ import { test } from "node:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const modDir = fileURLToPath(new URL("../app/mods/agent-quota/", import.meta.url));
-const installScript = fileURLToPath(new URL("../Install.ps1", import.meta.url));
-const collectorSource = join(modDir, "antigravity-statusline.ps1");
+const isWindows = process.platform === "win32";
+const collectorName = isWindows ? "antigravity-statusline.ps1" : "antigravity-statusline.mjs";
+const collectorSource = join(modDir, collectorName);
+
+function runCollector(scriptPath, input) {
+  const [command, args] = isWindows
+    ? ["pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath]]
+    : [process.execPath, [scriptPath]];
+  return execFileSync(command, args, { input, encoding: "utf8" });
+}
+
+const forwardFlag = isWindows ? /-ForwardCommandBase64 / : /--forward-command-base64 /;
+const agyHook = isWindows ? /hook\.ps1.*-Agent agy/ : /revive\.mjs' hook --agent agy/;
+
+function runInstaller(options) {
+  const [command, args] = isWindows
+    ? ["pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("../Install.ps1", import.meta.url))]]
+    : ["/bin/sh", [fileURLToPath(new URL("../install.sh", import.meta.url))]];
+  return execFileSync(command, args, { cwd: repoRoot, encoding: "utf8", ...options });
+}
 
 function runShellCommand(command, input, { escaped = false } = {}) {
   if (process.platform === "win32") {
@@ -42,7 +60,7 @@ function setupCollectorFixture() {
   const scratch = mkdtempSync(join(tmpdir(), "herdr agy quota "));
   const scriptDir = join(scratch, "mods", "agent-quota");
   mkdirSync(scriptDir, { recursive: true });
-  const scriptPath = join(scriptDir, "antigravity-statusline.ps1");
+  const scriptPath = join(scriptDir, collectorName);
   copyFileSync(collectorSource, scriptPath);
   const cachePath = join(scratch, "data", "agent-quota", "antigravity.json");
   return { scratch, scriptPath, cachePath };
@@ -84,10 +102,7 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
         },
       },
     };
-    const stdout = execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify(payload),
-      encoding: "utf8",
-    });
+    const stdout = runCollector(scriptPath, JSON.stringify(payload));
     assert.match(stdout, /\x1b\[32m/);
     assert.equal(
       stripAnsi(stdout).trim(),
@@ -108,38 +123,29 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
     });
 
     // Missing or empty quota must not overwrite an existing valid snapshot.
-    const missingCtxOut = execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify({
+    const missingCtxOut = runCollector(scriptPath, JSON.stringify({
         plan_tier: "Google AI Pro",
         model: { display_name: "Gemini 4 Flash" },
         quota: { "gemini-5h": { reset_time: "2026-10-15T08:57:41Z" } },
-      }),
-      encoding: "utf8",
-    });
+      }));
     assert.equal(stripAnsi(missingCtxOut).trim(), "Gemini 4 Flash | ctx --");
     const preserved = JSON.parse(readFileSync(cachePath, "utf8"));
     assert.deepEqual(preserved.windows, snapshot.windows);
 
     // Compact layout for narrow terminal + yellow (>60%) and red (>85%) thresholds.
-    const yellowOut = execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify({
+    const yellowOut = runCollector(scriptPath, JSON.stringify({
         model: { display_name: "Gemini 4 Argon", effort: "medium" },
         context_window: { used_percentage: 72.5, context_window_size: 200000 },
         terminal_width: 60,
-      }),
-      encoding: "utf8",
-    });
+      }));
     assert.match(yellowOut, /\x1b\[33m/);
     assert.equal(stripAnsi(yellowOut).trim(), "Gemini 4 Argon | medium | ctx 72.5%");
 
-    const redOut = execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify({
+    const redOut = runCollector(scriptPath, JSON.stringify({
         model: { display_name: "Gemini 4 Neon", effort: "max" },
         context_window: { used_percentage: 91.2, context_window_size: 1048576 },
         terminal_width: 120,
-      }),
-      encoding: "utf8",
-    });
+      }));
     assert.match(redOut, /\x1b\[31m/);
     assert.equal(
       stripAnsi(redOut).trim(),
@@ -148,8 +154,7 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
 
     // Single weekly window (Free tier), 0% used (remaining_fraction: 1), and reset_in_seconds fallback.
     const before = Math.floor(Date.now() / 1000);
-    execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify({
+    runCollector(scriptPath, JSON.stringify({
         plan_tier: "Free",
         quota: {
           "gemini-weekly": {
@@ -157,9 +162,7 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
             reset_in_seconds: 3600,
           },
         },
-      }),
-      encoding: "utf8",
-    });
+      }));
     const freeSnapshot = JSON.parse(readFileSync(cachePath, "utf8"));
     assert.equal(freeSnapshot.plan, "Free");
     assert.equal(freeSnapshot.windows.length, 1);
@@ -168,15 +171,12 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
     assert.ok(freeSnapshot.windows[0].resetsAt >= before + 3590);
 
     // Fallback to 3p buckets when gemini buckets are absent.
-    execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify({
+    runCollector(scriptPath, JSON.stringify({
         plan_tier: "Ultra",
         quota: {
           "3p-5h": { remaining_fraction: 0.0, reset_time: "2026-10-16T00:00:00Z" },
         },
-      }),
-      encoding: "utf8",
-    });
+      }));
     const fallbackSnapshot = JSON.parse(readFileSync(cachePath, "utf8"));
     assert.equal(fallbackSnapshot.windows.length, 1);
     assert.deepEqual(fallbackSnapshot.windows[0], {
@@ -186,15 +186,12 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
     });
 
     // Generic bucket name fallback infers 5h vs weekly from reset horizon.
-    execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath], {
-      input: JSON.stringify({
+    runCollector(scriptPath, JSON.stringify({
         plan_tier: "Pro",
         quota: {
           "gemini-pro": { remaining_fraction: 0.6, reset_in_seconds: 7200 },
         },
-      }),
-      encoding: "utf8",
-    });
+      }));
     const genericSnapshot = JSON.parse(readFileSync(cachePath, "utf8"));
     assert.equal(genericSnapshot.windows.length, 1);
     assert.equal(genericSnapshot.windows[0].minutes, 300);
@@ -255,13 +252,9 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     };
 
     // First install: wraps existing custom statusLine and backs up original settings.
-    execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
-      cwd: repoRoot,
-      env,
-      encoding: "utf8",
-    });
+    runInstaller({ env });
 
-    assert.equal(existsSync(join(appHome, "mods/agent-quota/antigravity-statusline.ps1")), true);
+    assert.equal(existsSync(join(appHome, "mods/agent-quota", collectorName)), true);
     assert.equal(existsSync(join(appHome, "mods/agent-quota/icons/antigravity.svg")), true);
     const installedLayout = JSON.parse(readFileSync(join(appHome, "layouts/my-main.json"), "utf8"));
     const sidebar = installedLayout.children.find((node) => node.id === "sidebar");
@@ -281,14 +274,14 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     assert.equal(installedAgy.statusLine.type, "command");
     assert.equal(installedAgy.statusLine.enabled, true);
     assert.equal(installedAgy.statusLine.stack_with_default, undefined);
-    assert.match(installedAgy.statusLine.command, /antigravity-statusline\.ps1/);
-    assert.match(installedAgy.statusLine.command, /-ForwardCommandBase64 /);
+    assert.ok(installedAgy.statusLine.command.includes(collectorName));
+    assert.match(installedAgy.statusLine.command, forwardFlag);
 
     // Antigravity hooks.json preserves existing hook groups and adds revive SessionStart + Stop.
     const installedHooks = JSON.parse(readFileSync(agyHooksPath, "utf8"));
     assert.equal(installedHooks["custom-lint"].PostToolUse[0].matcher, "run_command");
-    assert.match(installedHooks.revive.SessionStart[0].command, /hook\.ps1.*-Agent agy/);
-    assert.match(installedHooks.revive.Stop[0].command, /hook\.ps1.*-Agent agy/);
+    assert.match(installedHooks.revive.SessionStart[0].command, agyHook);
+    assert.match(installedHooks.revive.Stop[0].command, agyHook);
 
     // Backup must hold the original Antigravity settings and hooks.
     const backupDirs = readdirSync(join(appHome, "backups"));
@@ -320,11 +313,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
 
     // Second install must be idempotent (no new backup directory, identical file).
     const beforeSecond = readFileSync(agySettingsPath, "utf8");
-    execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
-      cwd: repoRoot,
-      env,
-      encoding: "utf8",
-    });
+    runInstaller({ env });
     assert.equal(readFileSync(agySettingsPath, "utf8"), beforeSecond);
     assert.equal(readdirSync(join(appHome, "backups")).length, 1);
 
@@ -335,11 +324,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
       join(freshAgyDir, "settings.json"),
       JSON.stringify({ statusLine: { type: "command", command: "disabled-script", enabled: false } }),
     );
-    execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
-      cwd: repoRoot,
-      env: { ...env, ANTIGRAVITY_CONFIG_DIR: freshAgyDir },
-      encoding: "utf8",
-    });
+    runInstaller({ env: { ...env, ANTIGRAVITY_CONFIG_DIR: freshAgyDir } });
     const freshAgy = JSON.parse(readFileSync(join(freshAgyDir, "settings.json"), "utf8"));
     assert.equal(freshAgy.agentMode, "auto");
     assert.equal(freshAgy.enableTerminalSandbox, true);
@@ -347,7 +332,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     assert.equal(freshAgy.useG1Credits, true);
     assert.equal(freshAgy.statusLine.enabled, true);
     assert.equal(freshAgy.statusLine.stack_with_default, true);
-    assert.doesNotMatch(freshAgy.statusLine.command, /-ForwardCommandBase64/);
+    assert.doesNotMatch(freshAgy.statusLine.command, forwardFlag);
     const renderedOut = runShellCommand(
       freshAgy.statusLine.command,
       JSON.stringify({
@@ -404,6 +389,52 @@ function collectText(node, out = []) {
   for (const child of node.items ?? []) collectText(child, out);
   return out;
 }
+
+test("install.sh chains the Claude status line after the quota collector and migrates pwsh wrappers", { skip: isWindows && "POSIX installer" }, () => {
+  const scratch = mkdtempSync(join(tmpdir(), "herdr claude status "));
+  try {
+    const appHome = join(scratch, "herdr app home");
+    const claudeDir = join(scratch, "claude config dir");
+    mkdirSync(claudeDir, { recursive: true });
+    const settingsPath = join(claudeDir, "settings.json");
+    const hud = "cat >/dev/null; printf 'hud line'";
+    writeFileSync(settingsPath, JSON.stringify({ model: "opus", statusLine: { type: "command", command: hud, refreshInterval: 5 } }));
+    const env = {
+      ...process.env,
+      HERDR_APP_HOME: appHome,
+      CLAUDE_CONFIG_DIR: claudeDir,
+      CODEX_HOME: join(scratch, "codex home"),
+      ANTIGRAVITY_CONFIG_DIR: join(scratch, "agy config"),
+      ANTIGRAVITY_HOOKS_DIR: join(scratch, "agy hooks"),
+    };
+
+    runInstaller({ env });
+    const installed = JSON.parse(readFileSync(settingsPath, "utf8"));
+    assert.equal(installed.model, "opus");
+    assert.equal(installed.statusLine.refreshInterval, 5);
+    assert.match(installed.statusLine.command, /claude-statusline\.mjs/);
+    const payload = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42, resets_at: 1800000000 } } });
+    assert.equal(runShellCommand(installed.statusLine.command, payload), "hud line");
+    const snapshot = JSON.parse(readFileSync(join(appHome, "data/agent-quota/claude.json"), "utf8"));
+    assert.deepEqual(snapshot.windows, [{ minutes: 300, usedPercent: 42, resetsAt: 1800000000 }]);
+    const settled = readFileSync(settingsPath, "utf8");
+
+    const pwshCollector = `pwsh -NoProfile -NonInteractive -File '${appHome}/mods/agent-quota/claude-statusline.ps1'`;
+    installed.statusLine.command = `herdr_quota_payload="$(cat)"; printf '%s' "$herdr_quota_payload" | ${pwshCollector}`
+      + `; printf '%s' "$herdr_quota_payload" | { : herdr-quota-original; ${hud}; }`;
+    installed.hooks.SessionStart.push({
+      hooks: [{ type: "command", command: `pwsh -NoProfile -NonInteractive -File "${appHome}/mods/lazy-restore/hook.ps1" -Agent claude -Node "/old/node"` }],
+    });
+    writeFileSync(settingsPath, `${JSON.stringify(installed, null, 2)}\n`);
+    runInstaller({ env });
+    assert.equal(readFileSync(settingsPath, "utf8"), settled);
+
+    execFileSync("/bin/sh", [fileURLToPath(new URL("../install.sh", import.meta.url)), "--without-claude-hud"], { env, encoding: "utf8" });
+    assert.equal(runShellCommand(JSON.parse(readFileSync(settingsPath, "utf8")).statusLine.command, payload), "");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
 
 test("AgentQuota view renders Codex, Claude, and Antigravity cards and distinguishes expired vs 0%", () => {
   let collapsed = false;

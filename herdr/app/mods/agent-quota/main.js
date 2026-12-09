@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { Popover, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, home as userHome, machines, readTextFile, shared, spaces, theme } from "herdr";
+import { appHome, checking, exec, home as userHome, machines, readTextFile, shared, spaces, theme, window } from "herdr";
 
 const home = appHome();
 const refreshInterval = 60_000;
@@ -268,13 +268,20 @@ export default class AgentQuota extends View {
     }
   }
 
+  async nodePath() {
+    this.node ??= JSON.parse(await readTextFile(`${home}/data/agent-quota/runtime.json`)).node;
+    return this.node;
+  }
+
   refreshCodex(cx) {
     cx.spawn(async (cx) => {
       try {
-        const result = await exec("pwsh", [
-          "-NoProfile", "-NonInteractive",
-          "-File", `${home}/mods/agent-quota/codex-quota.ps1`,
-        ], { timeout: 25_000 });
+        const result = window()?.platform === "windows"
+          ? await exec("pwsh", [
+            "-NoProfile", "-NonInteractive",
+            "-File", `${home}/mods/agent-quota/codex-quota.ps1`,
+          ], { timeout: 25_000 })
+          : await exec(await this.nodePath(), [`${home}/mods/agent-quota/codex-quota.mjs`], { timeout: 25_000 });
         this.codex = JSON.parse(result.stdout);
         this.codexUnavailable = !this.codex.windows.length;
       } catch {

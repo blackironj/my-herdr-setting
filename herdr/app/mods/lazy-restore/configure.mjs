@@ -1,9 +1,15 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withAgyHooks, withHooks } from "./vendor/revive.mjs";
+import { IS_WIN, withAgyHooks, withHooks } from "./vendor/revive.mjs";
 
 const [kind, path] = process.argv.slice(2);
+const here = dirname(fileURLToPath(import.meta.url));
+const node = realpathSync.native(process.execPath).replaceAll("\\", "/");
+const hookScript = join(here, "hook.ps1").replaceAll("\\", "/");
+const engine = join(here, "vendor/revive.mjs").replaceAll("\\", "/");
+const shQuote = (word) => `'${word.replaceAll("'", `'"'"'`)}'`;
+const posixHook = (agent) => `${shQuote(node)} ${shQuote(engine)} hook --agent ${agent}`;
 let document = {};
 try {
   document = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
@@ -27,7 +33,6 @@ if (kind === "runtime") {
   }
   document.programs.codex = codex;
 } else if (["claude", "codex"].includes(kind)) {
-  const hookScript = join(dirname(fileURLToPath(import.meta.url)), "hook.ps1").replaceAll("\\", "/");
   for (const event of ["SessionStart", "SessionEnd"]) {
     if (!document.hooks?.[event]) continue;
     document.hooks[event] = document.hooks[event].map((group) => ({
@@ -40,9 +45,9 @@ if (kind === "runtime") {
     matcher: kind === "claude",
     timeouts: { SessionStart: 15, SessionEnd: 3 },
   });
-  const node = realpathSync.native(process.execPath).replaceAll("\\", "/");
-  const engine = join(dirname(fileURLToPath(import.meta.url)), "vendor/revive.mjs").replaceAll("\\", "/");
-  const command = `pwsh -NoProfile -NonInteractive -File "${hookScript}" -Agent ${kind} -Node "${node}"`;
+  const command = IS_WIN
+    ? `pwsh -NoProfile -NonInteractive -File "${hookScript}" -Agent ${kind} -Node "${node}"`
+    : posixHook(kind);
   for (const event of ["SessionStart", "SessionEnd"]) {
     for (const group of document.hooks[event]) {
       for (const hook of group.hooks) {
@@ -53,11 +58,9 @@ if (kind === "runtime") {
     }
   }
 } else if (kind === "agy") {
-  const hookScript = join(dirname(fileURLToPath(import.meta.url)), "hook.ps1").replaceAll("\\", "/");
-  const node = realpathSync.native(process.execPath).replaceAll("\\", "/");
-  const command = process.platform === "win32"
+  const command = IS_WIN
     ? `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command . '${hookScript.replaceAll("'", "''")}' -Agent agy -Node '${node.replaceAll("'", "''")}'`
-    : `pwsh -NoProfile -NonInteractive -File '${hookScript.replaceAll("'", "'\"'\"'")}' -Agent agy -Node '${node.replaceAll("'", "'\"'\"'")}'`;
+    : `${posixHook("agy")} || printf '{}\\n'`;
   document = withAgyHooks(document);
   for (const event of ["SessionStart", "Stop"]) {
     for (const hook of document.revive?.[event] ?? []) {

@@ -127,7 +127,7 @@ test("hook configuration preserves existing hooks and is idempotent", () => {
     assert.equal(second.model, "original");
     assert.equal(second.hooks.SessionStart.length, 2);
     assert.equal(second.hooks.SessionStart[0].hooks[0].command, "echo existing");
-    assert.match(second.hooks.SessionStart[1].hooks[0].command, /hook\.ps1/);
+    assert.match(second.hooks.SessionStart[1].hooks[0].command, process.platform === "win32" ? /hook\.ps1/ : /revive\.mjs' hook --agent claude$/);
 
     const agyHooksPath = join(scratch, "hooks.json");
     writeFileSync(agyHooksPath, JSON.stringify({
@@ -139,8 +139,9 @@ test("hook configuration preserves existing hooks and is idempotent", () => {
     const agySecond = runAgy();
     assert.deepEqual(agySecond, agyFirst);
     assert.equal(agySecond["user-hook"].Stop[0].command, "echo user");
-    assert.match(agySecond.revive.SessionStart[0].command, /hook\.ps1.*-Agent agy/);
-    assert.match(agySecond.revive.Stop[0].command, /hook\.ps1.*-Agent agy/);
+    const agyHook = process.platform === "win32" ? /hook\.ps1.*-Agent agy/ : /revive\.mjs' hook --agent agy/;
+    assert.match(agySecond.revive.SessionStart[0].command, agyHook);
+    assert.match(agySecond.revive.Stop[0].command, agyHook);
   } finally {
     rmSync(scratch, { recursive: true });
   }

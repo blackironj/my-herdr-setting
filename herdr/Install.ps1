@@ -8,8 +8,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if ($WithWsl -and -not $IsWindows) {
-    throw '-WithWsl is only supported on Windows.'
+if (-not $IsWindows) {
+    throw 'Install.ps1 is for Windows. On macOS and Linux run herdr/install.sh.'
 }
 
 $app = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME }
@@ -92,13 +92,8 @@ if ($agyExisting -and $agyExisting -match 'antigravity-statusline\.ps1') {
     $previousAgy = $agyExisting
 }
 $agyCollector = (Join-Path $app 'mods/agent-quota/antigravity-statusline.ps1') -replace '\\', '/'
-$agyCommand = if ($IsWindows) {
-    $psPath = "'" + $agyCollector.Replace("'", "''") + "'"
-    "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command . $psPath"
-} else {
-    $shPath = "'" + $agyCollector.Replace("'", "'" + [char]34 + "'" + [char]34 + "'") + "'"
-    "pwsh -NoProfile -NonInteractive -File $shPath"
-}
+$psPath = "'" + $agyCollector.Replace("'", "''") + "'"
+$agyCommand = "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command . $psPath"
 if ($previousAgy) {
     $agyCommand += ' -ForwardCommandBase64 ' + [Convert]::ToBase64String($utf8.GetBytes($previousAgy))
 }
@@ -161,9 +156,7 @@ foreach ($target in @(
 
 $exe = Get-Command herdr-app -CommandType Application -ErrorAction SilentlyContinue
 $appExe = if ($exe) { $exe.Source }
-    elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Programs/herdr-app/herdr-app.exe' }
-    elseif ($IsMacOS) { '/Applications/Herdr.app/Contents/MacOS/herdr-app' }
-    else { Join-Path $HOME '.local/bin/herdr-app' }
+    else { Join-Path $env:LOCALAPPDATA 'Programs/herdr-app/herdr-app.exe' }
 if (Test-Path -LiteralPath $appExe) {
     & $appExe do layout.switch --name my-main | Out-Host
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Open Herdr and select my-main to activate the layout.' }
