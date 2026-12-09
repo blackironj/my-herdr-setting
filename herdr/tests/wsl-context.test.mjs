@@ -8,7 +8,10 @@ import vm from "node:vm";
 import { test } from "node:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const installScript = fileURLToPath(new URL("../Install.ps1", import.meta.url));
+const isWindows = process.platform === "win32";
+const [installCommand, installArgs] = isWindows
+  ? ["pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("../Install.ps1", import.meta.url))]]
+  : ["/bin/sh", [fileURLToPath(new URL("../install.sh", import.meta.url))]];
 const wslCollector = fileURLToPath(new URL("../wsl/claude-statusline.py", import.meta.url));
 const wslRevive = fileURLToPath(new URL("../wsl/revive-wsl.py", import.meta.url));
 const wslConfigure = fileURLToPath(new URL("../wsl/configure-wsl.py", import.meta.url));
@@ -264,7 +267,7 @@ test("better-sidebar context helper supports N contexts and stays inert without 
   assert.equal(api.agentMachineOf({ space: "s1", address: "t1" }, new Map()), null);
 });
 
-test("Install.ps1 installs the universal Desktop setup idempotently", () => {
+test("installer installs the universal Desktop setup idempotently", () => {
   const scratch = mkdtempSync(join(tmpdir(), "herdr universal test "));
   try {
     const appHome = join(scratch, "herdr app home");
@@ -277,7 +280,7 @@ test("Install.ps1 installs the universal Desktop setup idempotently", () => {
       ANTIGRAVITY_HOOKS_DIR: join(scratch, "agy-hooks"),
     };
 
-    execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
+    execFileSync(installCommand, installArgs, {
       cwd: repoRoot,
       env,
       encoding: "utf8",
@@ -286,7 +289,7 @@ test("Install.ps1 installs the universal Desktop setup idempotently", () => {
     assert.equal(existsSync(join(appHome, "mods/context-bar/main.js")), true);
     assert.equal(existsSync(join(appHome, "mods/context-status/main.js")), true);
     assert.equal(existsSync(join(appHome, "mods/my-toast/main.js")), true);
-    assert.equal(existsSync(join(appHome, "mods/my-toast/toast.ps1")), true);
+    assert.equal(existsSync(join(appHome, "mods/my-toast/toast.ps1")), isWindows);
     const layout = JSON.parse(readFileSync(join(appHome, "layouts/my-main.json"), "utf8"));
     assert.equal(layout.toast, "my-toast");
     const sidebar = layout.children.find((n) => n.id === "sidebar");
@@ -305,7 +308,7 @@ test("Install.ps1 installs the universal Desktop setup idempotently", () => {
     const backupsBefore = existsSync(join(appHome, "backups"))
       ? readdirSync(join(appHome, "backups")).length
       : 0;
-    execFileSync("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installScript], {
+    execFileSync(installCommand, installArgs, {
       cwd: repoRoot,
       env,
       encoding: "utf8",

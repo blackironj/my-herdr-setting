@@ -6,8 +6,8 @@ Cross-platform Herdr Desktop settings for **Windows**, **macOS**, and **Linux** 
 
 ```text
 herdr/
-├── Install.ps1                         # Universal installer (optional -WithWsl on Windows)
-├── install.sh                          # macOS / Linux entry point (delegates to Install.ps1)
+├── Install.ps1                         # Windows installer (optional -WithWsl)
+├── install.sh                          # macOS / Linux installer (POSIX sh + Node.js, no pwsh)
 ├── app/                                # Single cross-platform Desktop configuration
 │   ├── layouts/my-main.json            # Modern Herdr Sheet layout (adapts to 1 or N machines)
 │   ├── keys.json                       # Shared keybindings
@@ -28,14 +28,16 @@ herdr/
 └── tests/                              # Automated unit & installer fixture tests
 ```
 
-## Runtime split (Node/pwsh on host, Python 3 stdlib in WSL)
+## Runtime split (Node.js on every host, pwsh on Windows, Python 3 stdlib in WSL)
 
-- **Host (Windows / macOS / Linux)**: Herdr Desktop mods use JavaScript, local `lazy-restore` runs on Node.js 20+ (reusing vendored `herdr-revive` ESM), and `Install.ps1` / host collectors use PowerShell 7 (`pwsh`). Windows desktop toast notifications use built-in Windows PowerShell 5.1 (`toast.ps1`) because `.NET 5+`/`pwsh` dropped WinRT `ContentType=WindowsRuntime`.
+- **Host (Windows / macOS / Linux)**: Herdr Desktop mods use JavaScript, and local `lazy-restore` runs on Node.js 20+ (reusing vendored `herdr-revive` ESM).
+- **macOS / Linux**: `install.sh` is POSIX `sh` and edits JSON settings with the mods' `configure.mjs`. The quota collectors (`*.mjs`) and Revive hooks run on the Node.js the installer recorded, so PowerShell is not needed.
+- **Windows**: `Install.ps1`, the quota collectors (`*.ps1`), and `hook.ps1` use PowerShell 7 (`pwsh`). Desktop toast notifications use built-in Windows PowerShell 5.1 (`toast.ps1`) because `.NET 5+`/`pwsh` dropped WinRT `ContentType=WindowsRuntime`.
 - **WSL (`Ubuntu`)**: Non-interactive shells invoked via `hc exec --on wsl` or agent hooks do not load interactive version managers (`fnm`/`nvm`) and do not have `pwsh`, whereas `/usr/bin/python3` is always available with stdlib only. All WSL scripts therefore use zero-dependency Python 3.
 
 ## Prerequisites
 
-Install [Herdr Desktop](https://herdr.dev/download/), [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell), and Node.js 20 or later. Make `node` and `pwsh` available on Herdr's PATH, and sign in to the CLIs you use (Codex CLI, Claude Code, Antigravity CLI).
+Install [Herdr Desktop](https://herdr.dev/download/) and Node.js 20 or later. On Windows, also install [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell) and make `node` and `pwsh` available on Herdr's PATH. On macOS and Linux, `node` only needs to be on the PATH of the shell that runs `install.sh`, because the installer records its absolute path. Sign in to the CLIs you use (Codex CLI, Claude Code, Antigravity CLI).
 
 ## Install
 
@@ -44,11 +46,11 @@ Run the command for your machine from the repository root.
 ### macOS & Linux
 
 ```sh
-command -v herdr-app pwsh node
+command -v herdr-app node
 sh ./herdr/install.sh
 ```
 
-`install.sh` forwards all arguments to `Install.ps1` (for example `sh ./herdr/install.sh -WithoutClaudeHud`).
+Use `sh ./herdr/install.sh --without-claude-hud` to use only the quota collector for Claude Code's status line. Re-running `install.sh` over an earlier `pwsh`-based install replaces its collector and hook commands.
 
 ### Windows
 
