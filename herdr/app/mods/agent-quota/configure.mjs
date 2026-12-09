@@ -14,7 +14,7 @@ const AGY_DEFAULTS = {
 const [kind, path, ...flags] = process.argv.slice(2);
 let document = {};
 try {
-  document = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
+  document = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Install Herdr Desktop settings on macOS and Linux with POSIX sh and Node.js.
-set -euo pipefail
+set -eu
+# dash added pipefail in Debian 0.5.12-7; Debian 12 and Ubuntu 24.04 ship older builds.
+if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 
 without_claude_hud=
 for arg in "$@"; do
