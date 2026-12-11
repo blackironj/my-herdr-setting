@@ -224,6 +224,17 @@
                       ]
                     }
                   ]
+                },
+                {
+                  "id": "desk",
+                  "type": "block",
+                  "size": {
+                    "px": 0
+                  },
+                  "max": 900,
+                  "content": {
+                    "mod": "desk"
+                  }
                 }
               ]
             },
