@@ -17,8 +17,10 @@ herdr/
 │       ├── better-sidebar/             # Spaces + Agents + Git/PR status (+ multi-machine filter)
 │       ├── context-bar/                # Auto-hides at 0px with 1 machine; shows Local + remote tabs with 2+
 │       ├── context-status/             # Bottom status bar (env pill when multi-machine, branch, alerts)
+│       ├── desk/                       # Right-hand column where agents ask and you answer (cards on disk)
 │       ├── lazy-restore/               # Lazy per-space session recovery (local + remote dispatch)
 │       └── my-toast/                   # Notification toasts (+ Windows desktop toast via toast.ps1)
+├── desk/desk.ps1                       # Agent-side helper: post a desk card, read its answer
 ├── wsl/                                # Optional Windows WSL 2 provisioning
 │   ├── Setup-Wsl.ps1                   # Installs WSL hc, registers machine, deploys WSL Python scripts
 │   ├── claude-statusline.py            # WSL Claude Code quota collector
@@ -105,6 +107,44 @@ As soon as one or more remote machines (WSL, SSH, etc.) are registered in Herdr,
 2. Click the **`⚙`** button on the right of the usage header to toggle which providers (`Codex`, `Claude`, `Antigravity`) are shown and polled per environment (defaults: `local: ["codex", "claude", "antigravity"]`, remote machines: `["claude"]`).
    - Selections persist in `localStorage` and can be reset via `Reset to defaults`.
 3. Refresh cadence: Codex refreshes every 60 seconds via `account/rateLimits/read`; Claude Code and Antigravity CLI update within 10 seconds of a response. Expired windows show `No data` until a fresh reading arrives. Amber begins at 75% used and red begins at 90%.
+
+## Desk: agents ask, you answer in place
+
+`my-main` has a `desk` column at the right end of the sheet. It stays at `0px` while nothing waits and opens (to your last width, 440px at first) when an agent posts a card. Drag its left edge to resize it. Cards from the focused space's project (matched by space name) come first, then newest first; each card is labelled with its project. Answered cards leave the list.
+
+- **Judgment card**: title, Markdown body, numbered questions, pictures with captions, an optional `▶` that starts `play.argv` detached in `play.cwd` (it only reports whether it started), a text box and `보내기`.
+- **Pick card** (has `options`): picture tiles; click a tile to select it (with `multi`, toggle several). `보내기` is enabled once something is chosen; the note is optional.
+- **Large view**: click a card picture, or the `⤢` button in a tile's corner, to see it fitted to the window. Click it or press Esc to close.
+- **Sending** writes `~/.herdr-desk/answers/<id>.json` and runs `hc send <from> "desk: <id> answered; <answer path>"`. If that send fails, the answer stays written and the card stays as `전달 안 됨` with `다시 알리기` and `닫기`.
+
+Cards live in `~/.herdr-desk/cards/<id>.json` (paths absolute):
+
+```json
+{
+  "id": "20261211-153012-ab12cd",
+  "project": "shardline",
+  "from": "t167",
+  "title": "Emitter opening: keep it?",
+  "body": "Markdown, optional",
+  "questions": ["Is the light column too bright?"],
+  "play": { "label": "Run build", "argv": ["cmd", "/c", "run.bat"], "cwd": "C:/game" },
+  "images": [{ "path": "D:/media/before-after.png", "caption": "before | after" }],
+  "options": [{ "id": "a", "label": "Grid", "image": "D:/media/grid.png" }],
+  "multi": false,
+  "created": "2026-12-11T06:30:12.000Z"
+}
+```
+
+`project`, `from`, `title` and `created` are required; the file name must be `<id>.json`. With `options` it is a pick card, without it a judgment card. An answer is `{ "id", "choice"?: [option ids], "text", "answered_at" }`.
+
+Agents post and read cards with the helper (PowerShell 7) from this repository:
+
+```powershell
+pwsh -NoProfile -File <repo>/herdr/desk/desk.ps1 post ./card.json   # prints the card path
+pwsh -NoProfile -File <repo>/herdr/desk/desk.ps1 answer <id>        # prints the answer JSON, or nothing yet
+```
+
+`post` validates the card (absolute, existing picture paths; unique option ids), fills `id` when missing, `from` from `$env:HC_TERMINAL_ID` and `created` when missing, and refuses an id that already exists. The column watches `cards/` (and checks every 5 seconds while the folder does not exist yet). Herdr mods can only draw pictures from inside the Herdr app home, so the mod copies each card's pictures to `data/desk/images/<id>/` there (with `pwsh`) and deletes the copies once the card is answered.
 
 ## Lazy Desktop session recovery
 
