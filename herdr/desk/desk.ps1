@@ -11,9 +11,25 @@ $answers = Join-Path $desk 'answers'
 $idPattern = '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'
 $utf8 = [Text.UTF8Encoding]::new($false)
 
-function Assert-Picture([string]$Path, [string]$Where) {
-    if (-not $Path) { throw "$Where needs a path." }
-    if (-not [IO.Path]::IsPathRooted($Path)) { throw "$Where must be an absolute path: $Path" }
+# The desk (mods/desk/main.js parseCard) drops a card that breaks these rules, so post refuses it.
+# ConvertFrom-Json turns ISO date strings into DateTime; they are written back as strings.
+function Assert-Text($Value, [string]$Where, [switch]$Optional) {
+    if ($Optional -and $null -eq $Value) { return }
+    if ($Value -is [datetime]) { return }
+    if (-not ($Value -is [string] -and $Value.Trim())) { throw "$Where needs a non-empty string." }
+}
+
+function Assert-List($Value, [string]$Where) {
+    if ($Value -isnot [Collections.IList]) { throw "$Where must be a list." }
+}
+
+function Assert-Absolute($Value, [string]$Where) {
+    Assert-Text $Value $Where
+    if ($Value -notmatch '^([A-Za-z]:[\\/]|/|\\\\)') { throw "$Where must be an absolute path: $Value" }
+}
+
+function Assert-Picture($Path, [string]$Where) {
+    Assert-Absolute $Path $Where
     if (-not [IO.File]::Exists($Path)) { throw "$Where not found: $Path" }
 }
 
@@ -33,26 +49,46 @@ if ($card.id -notmatch $idPattern) { throw "Invalid card id: $($card.id) (letter
 if (-not $card.from) { $card.from = $env:HC_TERMINAL_ID }
 if (-not $card.from) { throw 'HC_TERMINAL_ID is not set; give the card a "from" terminal address.' }
 if (-not $card.created) { $card.created = [DateTime]::UtcNow.ToString('o') }
-foreach ($field in 'project', 'title') {
-    if (-not ($card[$field] -is [string] -and $card[$field].Trim())) { throw "A card needs a non-empty `"$field`"." }
+$created = [DateTimeOffset]::MinValue
+if (-not ($card.created -is [datetime] -or ($card.created -is [string] -and [DateTimeOffset]::TryParse(
+    $card.created, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$created)))) {
+    throw '"created" must be an ISO time.'
 }
-foreach ($picture in @($card.images)) {
-    if ($null -ne $picture) { Assert-Picture $picture.path 'images[].path' }
+foreach ($field in 'project', 'from', 'title') { Assert-Text $card[$field] "`"$field`"" }
+Assert-Text $card.body '"body"' -Optional
+if ($card.Contains('questions')) {
+    Assert-List $card.questions '"questions"'
+    for ($i = 0; $i -lt $card.questions.Count; $i++) { Assert-Text $card.questions[$i] "questions[$i]" }
 }
-if ($card.Contains('options')) {
-    $options = @($card.options)
-    if (-not $options.Count) { throw '"options" needs at least one option.' }
-    $ids = @($options | ForEach-Object { $_.id })
-    if (($ids | Where-Object { -not ($_ -is [string] -and $_) }).Count) { throw 'Every option needs an "id".' }
-    if (($ids | Select-Object -Unique).Count -ne $ids.Count) { throw 'Option ids must be unique.' }
-    foreach ($option in $options) {
-        if (-not ($option.label -is [string] -and $option.label)) { throw "Option $($option.id) needs a `"label`"." }
-        if ($option.image) { Assert-Picture $option.image "options[$($option.id)].image" }
+if ($card.Contains('images')) {
+    Assert-List $card.images '"images"'
+    for ($i = 0; $i -lt $card.images.Count; $i++) {
+        $picture = $card.images[$i]
+        if ($picture -isnot [Collections.IDictionary]) { throw "images[$i] must be an object." }
+        Assert-Picture $picture.path "images[$i].path"
+        Assert-Text $picture.caption "images[$i].caption" -Optional
     }
 }
-if ($card.play) {
-    if (-not @($card.play.argv).Count) { throw '"play" needs an "argv" list.' }
-    if (-not ($card.play.cwd -and [IO.Path]::IsPathRooted($card.play.cwd))) { throw '"play" needs an absolute "cwd".' }
+if ($card.Contains('options')) {
+    Assert-List $card.options '"options"'
+    if (-not $card.options.Count) { throw '"options" needs at least one option.' }
+    for ($i = 0; $i -lt $card.options.Count; $i++) {
+        $option = $card.options[$i]
+        if ($option -isnot [Collections.IDictionary]) { throw "options[$i] must be an object." }
+        Assert-Text $option.id "options[$i].id"
+        Assert-Text $option.label "options[$i].label"
+        if ($option.Contains('image')) { Assert-Picture $option.image "options[$i].image" }
+    }
+    $ids = @($card.options | ForEach-Object { $_.id })
+    if (($ids | Select-Object -Unique).Count -ne $ids.Count) { throw 'Option ids must be unique.' }
+}
+if ($null -ne $card.play) {
+    if ($card.play -isnot [Collections.IDictionary]) { throw '"play" must be an object.' }
+    Assert-List $card.play.argv 'play.argv'
+    if (-not $card.play.argv.Count) { throw '"play" needs a non-empty "argv" list.' }
+    for ($i = 0; $i -lt $card.play.argv.Count; $i++) { Assert-Text $card.play.argv[$i] "play.argv[$i]" }
+    Assert-Text $card.play.label 'play.label' -Optional
+    Assert-Absolute $card.play.cwd 'play.cwd'
 }
 
 $path = Join-Path $cards "$($card.id).json"
