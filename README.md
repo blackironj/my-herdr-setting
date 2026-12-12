@@ -8,10 +8,11 @@ Cross-platform Herdr Desktop settings for **Windows**, **macOS**, and **Linux** 
 herdr/
 ├── Install.ps1                         # Windows installer (optional -WithWsl)
 ├── install.sh                          # macOS / Linux installer (POSIX sh + Node.js, no pwsh)
+├── merge-settings.mjs                  # Both installers: merge app/settings.json into the installed one
 ├── app/                                # Single cross-platform Desktop configuration
 │   ├── layouts/my-main.json            # Modern Herdr Sheet layout (adapts to 1 or N machines)
 │   ├── keys.json                       # Shared keybindings
-│   ├── settings.json                   # Default fonts & appearance
+│   ├── settings.json                   # Default fonts & appearance (merged, never replaced)
 │   └── mods/
 │       ├── agent-quota/                # Codex / Claude / Antigravity usage cards (with ⚙ picker)
 │       ├── better-sidebar/             # Spaces + Agents + Git/PR status (+ multi-machine filter)
@@ -144,7 +145,7 @@ pwsh -NoProfile -File <repo>/herdr/desk/desk.ps1 post ./card.json   # prints the
 pwsh -NoProfile -File <repo>/herdr/desk/desk.ps1 answer <id>        # prints the answer JSON, or nothing yet
 ```
 
-`post` validates the card (absolute, existing picture paths; unique option ids), fills `id` when missing, `from` from `$env:HC_TERMINAL_ID` and `created` when missing, and refuses an id that already exists. The column watches `cards/` (and checks every 5 seconds while the folder does not exist yet). Herdr mods can only draw pictures from inside the Herdr app home, so the mod copies each card's pictures to `data/desk/images/<id>/` there (with `pwsh`) and deletes the copies once the card is answered.
+`post` refuses a card the desk would drop: every text field and every `questions`, `play.argv`, option `id` and `label` entry must be a non-empty string (so `cmd /c start "" file` is refused; give `start` a title such as `"play"`), `body`, `play.label` and captions may be left out but not empty, `play.cwd` and picture paths must be absolute (`C:/…`, `/…` or `\\server\…`), pictures must exist, and option ids must be unique. It fills `id` when missing, `from` from `$env:HC_TERMINAL_ID` and `created` when missing, and refuses an id that already exists. The column watches `cards/` (and checks every 5 seconds while the folder does not exist yet). Herdr mods can only draw pictures from inside the Herdr app home, so the mod copies each card's pictures to `data/desk/images/<id>/` there (with `pwsh`) and deletes the copies once the card is answered.
 
 ## Lazy Desktop session recovery
 
@@ -163,12 +164,12 @@ Recovery on the local host uses a pinned [Revive engine](https://github.com/dmaz
 | Antigravity CLI settings | `%USERPROFILE%/.gemini/antigravity-cli/settings.json` | `~/.gemini/antigravity-cli/settings.json` | `$ANTIGRAVITY_CONFIG_DIR/settings.json` |
 | Antigravity CLI hooks | `%USERPROFILE%/.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` | `$ANTIGRAVITY_HOOKS_DIR/hooks.json` |
 
-The installer backs up replaced files under `backups/my-setting-*` inside the Herdr app home. Credentials, machine connections, live sessions, and quota snapshots stay local.
+The installer merges `herdr/app/settings.json` into the Desktop's `settings.json`: the repository's keys win, nested objects merge key by key, and keys only in the installed file (a font picked in Settings, layout choices) stay. `keys.json` and the other files under `herdr/app/` replace their installed copies. The installer backs up replaced files under `backups/my-setting-*` inside the Herdr app home. Credentials, machine connections, live sessions, and quota snapshots stay local.
 
 ## Tests
 
 ```sh
-node --test herdr/tests/agent-quota.test.mjs herdr/tests/wsl-context.test.mjs herdr/tests/lazy-restore.test.mjs
+node --test herdr/tests/agent-quota.test.mjs herdr/tests/app-settings.test.mjs herdr/tests/desk.test.mjs herdr/tests/wsl-context.test.mjs herdr/tests/lazy-restore.test.mjs
 ```
 
 Better Sidebar is vendored from [munza/herdr-mods](https://github.com/munza/herdr-mods) with its upstream license, notices, and local modifications documented in `herdr/app/mods/better-sidebar/UPSTREAM.md`.

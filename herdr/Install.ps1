@@ -47,7 +47,15 @@ Get-ChildItem -LiteralPath $appSource -File -Recurse | Where-Object {
     $_.Name -notin @('jsconfig.json', 'gpui-kit.d.ts', 'herdr.d.ts')
 } | ForEach-Object {
     $relative = ([IO.Path]::GetRelativePath($appSource, $_.FullName)) -replace '\\', '/'
+    if ($relative -eq 'settings.json') { return }
     Install-File (Join-Path $app $relative) "app/$relative" ([IO.File]::ReadAllBytes($_.FullName))
+}
+$appSettingsPath = Join-Path $app 'settings.json'
+$appSettings = & node (Join-Path $PSScriptRoot 'merge-settings.mjs') (Join-Path $appSource 'settings.json') $appSettingsPath
+if ($LASTEXITCODE -ne 0) { throw "Failed to merge Herdr Desktop settings into $appSettingsPath." }
+if ($appSettings) {
+    $json = ($appSettings -join [Environment]::NewLine) + [Environment]::NewLine
+    Install-File $appSettingsPath 'app/settings.json' ($utf8.GetBytes($json))
 }
 
 $settingsPath = Join-Path $claude 'settings.json'

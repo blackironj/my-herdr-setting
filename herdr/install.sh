@@ -54,8 +54,11 @@ configure() {
 find "$src/app" -type f ! -name '*.ps1' ! -name jsconfig.json ! -name gpui-kit.d.ts ! -name herdr.d.ts |
   while IFS= read -r file; do
     relative=${file#"$src/app/"}
+    case $relative in settings.json) continue ;; esac
     install_file "$app/$relative" "app/$relative" "$file"
   done
+node "$src/merge-settings.mjs" "$src/app/settings.json" "$app/settings.json" >"$staged"
+if [ -s "$staged" ]; then install_file "$app/settings.json" app/settings.json "$staged"; fi
 
 configure agent-quota claude "$claude/settings.json" claude/settings.json ${without_claude_hud:+"$without_claude_hud"}
 configure agent-quota agy "$antigravity/settings.json" antigravity/settings.json
