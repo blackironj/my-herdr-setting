@@ -143,13 +143,13 @@ test("AgentQuota renders N contexts, migrates legacy indiv/work keys, and toggle
   assert.ok(collectText(view.render()).includes("Max"));
   view.toggleExpanded(contexts.items[1], "claude", { notify() {} });
 
-  // Toggle Codex on for WSL context via UI helper and verify both collapsed rows render.
+  // Toggle Codex on for WSL context; it is appended after the existing Claude entry.
   view.toggleProvider(contexts.items[1], "codex", { notify() {} });
   const wslBothTree = view.render();
-  assert.deepEqual(wslBothTree.items.map((item) => item.id), ["quota-env-header", "Codex", "Claude"]);
+  assert.deepEqual(wslBothTree.items.map((item) => item.id), ["quota-env-header", "Claude", "Codex"]);
   assert.ok(collectText(wslBothTree).includes("45%"));
 
-  // Local context renders all 4 local providers as collapsed rows.
+  // Local context renders all 4 local providers as collapsed rows in stored order.
   sharedState["my.context"] = "local";
   const localTree = view.render();
   assert.deepEqual(
@@ -157,6 +157,14 @@ test("AgentQuota renders N contexts, migrates legacy indiv/work keys, and toggle
     ["quota-env-header", "Codex", "Claude", "Antigravity", "OpenCode"],
   );
   assert.ok(collectText(localTree).includes("Local · Win"));
+
+  // Reordering persists in localStorage per context and updates the rendered row order.
+  view.moveProviderTo(contexts.items[0], 3, 2, { notify() {} });
+  assert.deepEqual(
+    view.render().items.map((item) => item.id),
+    ["quota-env-header", "Codex", "Claude", "OpenCode", "Antigravity"],
+  );
+  assert.deepEqual(JSON.parse(store.get("agent-quota.providers")).local, ["codex", "claude", "opencode", "antigravity"]);
 
   // Third remote context ("vps") renders independently.
   sharedState["my.context"] = "vps";

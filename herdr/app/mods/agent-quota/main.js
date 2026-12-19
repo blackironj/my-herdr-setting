@@ -133,6 +133,9 @@ export default class AgentQuota extends View {
     this.claudePlan = null;
     this.expandedProvider = {};
     this.height = null;
+    this.dragContextId = null;
+    this.dragSource = null;
+    this.dragOver = null;
 
     // Remote machine caches keyed by machine name (supports any number of WSL/SSH contexts).
     this.remoteCodex = {};
@@ -204,12 +207,10 @@ export default class AgentQuota extends View {
   }
 
   toggleProvider(ctx, provider, cx) {
-    const order = availableFor(ctx).map((item) => item.key);
-    const current = new Set(this.providersFor(ctx));
-    const enabling = !current.has(provider);
-    if (enabling) current.add(provider);
-    else current.delete(provider);
-    const next = { ...(this.customProviders ?? {}), [ctx.id]: order.filter((k) => current.has(k)) };
+    const current = this.providersFor(ctx);
+    const enabling = !current.includes(provider);
+    const nextKeys = enabling ? [...current, provider] : current.filter((key) => key !== provider);
+    const next = { ...(this.customProviders ?? {}), [ctx.id]: nextKeys };
     this.customProviders = next;
     writeStoredProviders(next);
     if (!enabling && this.expandedProvider[ctx.id] === provider) {
@@ -227,6 +228,18 @@ export default class AgentQuota extends View {
         this.refreshRemoteClaude(ctx, cx);
       }
     }
+    cx?.notify();
+  }
+
+  moveProviderTo(ctx, from, to, cx) {
+    const current = this.providersFor(ctx);
+    if (from < 0 || to < 0 || from >= current.length || to >= current.length || from === to) return;
+    const nextOrder = [...current];
+    const [moved] = nextOrder.splice(from, 1);
+    nextOrder.splice(to, 0, moved);
+    const next = { ...(this.customProviders ?? {}), [ctx.id]: nextOrder };
+    this.customProviders = next;
+    writeStoredProviders(next);
     cx?.notify();
   }
 
@@ -436,8 +449,14 @@ export default class AgentQuota extends View {
       const heading = multi
         ? `${ctx.label}${ctx.sub && ctx.sub !== ctx.label ? ` · ${ctx.sub}` : ""}`
         : "Usage cards";
-      const rows = availableFor(ctx).map(({ key, label, icon }) => {
-        const on = this.hasProvider(ctx, key);
+      const enabled = this.providersFor(ctx);
+      const providers = availableFor(ctx);
+      const ordered = [
+        ...enabled.map((key) => providers.find((item) => item.key === key)).filter(Boolean),
+        ...providers.filter((item) => !enabled.includes(item.key)),
+      ];
+      const rows = ordered.map(({ key, label, icon }) => {
+        const on = enabled.includes(key);
         return h_flex()
           .id(`quota-opt-${ctx.id}-${key}`)
           .h(28)
@@ -451,7 +470,7 @@ export default class AgentQuota extends View {
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => this.toggleProvider(ctx, key, cx))
           .child(image(icon).w(14).h(14).flex_none())
-          .child(div().flex_1().child(label))
+          .child(div().flex_1().min_w(0).truncate().child(label))
           .when(on, (el) =>
             el.child(svg("mods/workspace-chrome/check.svg").size(13).flex_none().text_color(t.accent)),
           );
@@ -492,6 +511,14 @@ export default class AgentQuota extends View {
       if (idx > 0) body.child(div().my(4).border_t(1).border_color(t.border));
       body.children(section(ctx));
     });
+    body.child(
+      div()
+        .px(8)
+        .pt(4)
+        .text_size(10)
+        .text_color(t.dim)
+        .child("Drag usage rows in the sidebar to reorder"),
+    );
 
     if (this.customProviders) {
       body
@@ -675,7 +702,7 @@ export default class AgentQuota extends View {
     run("layout.resize", { id: "agent-quota", px: target });
   }
 
-  row(entry, onToggle) {
+  row(entry) {
     const { key, name, plan, snapshot, unavailable, icon: iconPath } = entry;
     const t = theme();
     const now = Date.now();
@@ -695,10 +722,10 @@ export default class AgentQuota extends View {
     return v_flex().id(name).flex_none().w_full().rounded(7).bg(t.surface)
       .px(9).py(4).gap(3)
       .cursor_pointer()
-      .tooltip("Click to collapse")
+      .tooltip("Click to collapse · Drag to reorder")
       .hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => onToggle(cx))
       .child(h_flex().h(17).items_center().gap(6)
+        .child(image("mods/agent-quota/icons/grip.svg").w(10).h(14).flex_none())
         .child(icon)
         .child(div().min_w(0).truncate().font_semibold().text_size(12).text_color(t.foreground).child(name))
         .when(Boolean(planLabel), (header) => header
@@ -712,7 +739,7 @@ export default class AgentQuota extends View {
         .child(div().text_size(10.5).text_color(t.muted).child(status)));
   }
 
-  summaryRow(entry, onExpand) {
+  summaryRow(entry) {
     const { key, name, snapshot, unavailable, icon: iconPath } = entry;
     const t = theme();
     const now = Date.now();
@@ -729,7 +756,7 @@ export default class AgentQuota extends View {
     };
     const metrics = [mini("5h", 300), mini("W", 10080)];
     if (showMonthly) metrics.push(mini("M", 43200));
-    const tooltip = unavailable
+    const detail = unavailable
       ? "Unavailable"
       : (showMonthly
         ? [[300, "5h"], [10080, "Weekly"], [43200, "Monthly"]]
@@ -739,12 +766,13 @@ export default class AgentQuota extends View {
         const metric = readWindow(window, label, now);
         return [`${label} ${metric.used === null ? "No data" : metric.used + "%"} · ${metric.resetText}`];
       }).join("  |  ") || "Waiting for data";
+    const tooltip = `${detail} · Click to expand · Drag to reorder`;
 
-    return h_flex().id(name).flex_none().w_full().h(24).px(9).rounded(6).gap(6).items_center()
+    return h_flex().id(name).flex_none().w_full().h(24).px(9).rounded(6).gap(5).items_center()
       .cursor_pointer()
       .tooltip(tooltip)
       .hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => onExpand(cx))
+      .child(image("mods/agent-quota/icons/grip.svg").w(10).h(14).flex_none())
       .child(image(iconPath).w(14).h(14).flex_none())
       .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.foreground).child(name))
       .when(unavailable, (row) => row.child(div().flex_none().text_size(10).text_color(t.muted).child("Unavailable")))
@@ -759,15 +787,72 @@ export default class AgentQuota extends View {
       .child(image(entry.icon).w(15).h(15).flex_none());
   }
 
+  withReorderHandlers(node, ctx, index, info, onActivate) {
+    const t = theme();
+    let result = node
+      .relative()
+      .when(Boolean(info?.dimmed), (el) => el.opacity(0.55))
+      .on_mouse_down("left", () => {
+        this.dragContextId = ctx.id;
+        this.dragSource = index;
+        this.dragOver = index;
+      })
+      .on_mouse_move((_event, cx) => {
+        if (this.dragContextId !== ctx.id || this.dragSource === null) return;
+        if (this.dragOver !== index) {
+          this.dragOver = index;
+          cx.notify();
+        }
+      })
+      .on_mouse_up("left", (_event, cx) => {
+        const from = this.dragSource;
+        const over = this.dragOver;
+        const sameContext = this.dragContextId === ctx.id;
+        this.dragContextId = null;
+        this.dragSource = null;
+        this.dragOver = null;
+        if (sameContext && from !== null && over === index) {
+          if (from !== index) this.moveProviderTo(ctx, from, index, cx);
+          else onActivate(cx);
+        }
+        cx.notify();
+      });
+    if (info?.drop) {
+      result = result.child(
+        div()
+          .absolute()
+          .left(0)
+          .right(0)
+          .h(2)
+          .rounded(1)
+          .bg(t.accent)
+          .when(info.lineAtTop, (line) => line.top(0))
+          .when(!info.lineAtTop, (line) => line.bottom(0)),
+      );
+    }
+    return result;
+  }
+
   cardsFor(ctx, entries, expandedKey) {
     if (shared("sidebar.collapsed") === true) {
       return entries.map((entry) => this.collapsedCard(entry));
     }
-    const expanded = expandedKey ? entries.find((entry) => entry.key === expandedKey) : null;
-    const ordered = expanded ? [expanded, ...entries.filter((entry) => entry.key !== expandedKey)] : entries;
-    return ordered.map((entry) => entry.key === expandedKey
-      ? this.row(entry, (cx) => this.toggleExpanded(ctx, entry.key, cx))
-      : this.summaryRow(entry, (cx) => this.toggleExpanded(ctx, entry.key, cx)));
+    const dragging = this.dragContextId === ctx.id && this.dragSource !== null;
+    return entries.map((entry, index) => {
+      const info = dragging ? {
+        dimmed: this.dragSource === index && this.dragOver !== index,
+        drop: this.dragSource !== index && this.dragOver === index,
+        lineAtTop: this.dragSource > index,
+      } : null;
+      const node = entry.key === expandedKey ? this.row(entry) : this.summaryRow(entry);
+      return this.withReorderHandlers(
+        node,
+        ctx,
+        index,
+        info,
+        (cx) => this.toggleExpanded(ctx, entry.key, cx),
+      );
+    });
   }
 
   render() {

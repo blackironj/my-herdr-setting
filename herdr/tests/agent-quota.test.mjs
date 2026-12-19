@@ -312,6 +312,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
 
     assert.equal(existsSync(join(appHome, "mods/agent-quota", collectorName)), true);
     assert.equal(existsSync(join(appHome, "mods/agent-quota/icons/antigravity.svg")), true);
+    assert.equal(existsSync(join(appHome, "mods/agent-quota/icons/grip.svg")), true);
     const installedLayout = JSON.parse(readFileSync(join(appHome, "layouts/my-main.json"), "utf8"));
     const sidebar = installedLayout.children.find((node) => node.id === "sidebar");
     const quotaIndex = sidebar.children.findIndex((node) => node.id === "agent-quota");
@@ -564,11 +565,23 @@ test("AgentQuota view collapses providers into toggleable rows and shows OpenCod
   assert.ok(opencodeRow.includes("4%"));
   assert.ok(opencodeRow.includes("2%"));
 
-  // Expanding OpenCode moves it to the full card first and shows all three windows.
+  // Reordering moves providers while preserving the expanded card's place.
+  view.moveProviderTo({ id: "local" }, 3, 2, { notify() {} });
+  assert.deepEqual([...view.providersFor({ id: "local" })], ["codex", "claude", "opencode", "antigravity"]);
+  assert.deepEqual(
+    view.render().items.map((card) => card.id),
+    ["Codex", "Claude", "OpenCode", "Antigravity"],
+  );
+  view.moveProviderTo({ id: "local" }, 2, 3, { notify() {} });
+  assert.deepEqual([...view.providersFor({ id: "local" })], ["codex", "claude", "antigravity", "opencode"]);
+  view.moveProviderTo({ id: "local" }, 0, -1, { notify() {} });
+  assert.deepEqual([...view.providersFor({ id: "local" })], ["codex", "claude", "antigravity", "opencode"]);
+
+  // Expanding OpenCode keeps it in place (no jump to the top) and shows all three windows.
   view.toggleExpanded({ id: "local" }, "opencode", { notify() {} });
   const opencodeFocused = view.render();
-  assert.deepEqual(opencodeFocused.items.map((card) => card.id), ["OpenCode", "Codex", "Claude", "Antigravity"]);
-  const opencodeFull = collectText(opencodeFocused.items[0]);
+  assert.deepEqual(opencodeFocused.items.map((card) => card.id), ["Codex", "Claude", "Antigravity", "OpenCode"]);
+  const opencodeFull = collectText(opencodeFocused.items.find((card) => card.id === "OpenCode"));
   assert.ok(opencodeFull.includes("OpenCode"));
   assert.ok(opencodeFull.includes("Go"));
   assert.ok(opencodeFull.includes("5-hour"));
@@ -579,24 +592,33 @@ test("AgentQuota view collapses providers into toggleable rows and shows OpenCod
   assert.ok(opencodeFull.includes("2%"));
   assert.equal(opencodeFull.filter((text) => text.startsWith("Resets in")).length, 3);
 
-  // Toggling the same provider collapses it back to rows.
+  // Reordering an expanded provider keeps it expanded at its new position.
+  view.moveProviderTo({ id: "local" }, 3, 1, { notify() {} });
+  assert.deepEqual(
+    view.render().items.map((card) => card.id),
+    ["Codex", "OpenCode", "Claude", "Antigravity"],
+  );
+  assert.ok(collectText(view.render().items[1]).includes("Monthly"));
+  view.moveProviderTo({ id: "local" }, 1, 3, { notify() {} });
+
+  // Toggling the same provider collapses it back to rows in the same order.
   view.toggleExpanded({ id: "local" }, "opencode", { notify() {} });
   const collapsedAgain = view.render();
   assert.deepEqual(collapsedAgain.items.map((card) => card.id), ["Codex", "Claude", "Antigravity", "OpenCode"]);
 
-  // Expanding Claude exposes the expired-window details.
+  // Expanding Claude exposes the expired-window details in place.
   view.toggleExpanded({ id: "local" }, "claude", { notify() {} });
   const claudeFocused = view.render();
-  assert.deepEqual(claudeFocused.items.map((card) => card.id), ["Claude", "Codex", "Antigravity", "OpenCode"]);
-  const claudeFull = collectText(claudeFocused.items[0]);
+  assert.deepEqual(claudeFocused.items.map((card) => card.id), ["Codex", "Claude", "Antigravity", "OpenCode"]);
+  const claudeFull = collectText(claudeFocused.items.find((card) => card.id === "Claude"));
   assert.ok(claudeFull.includes("No data"));
   assert.ok(claudeFull.includes("Awaiting reset update"));
 
-  // Expanding Antigravity replaces the open Claude card and shows both windows + plan badge.
+  // Expanding Antigravity replaces the open Claude card in place and shows both windows + plan badge.
   view.toggleExpanded({ id: "local" }, "antigravity", { notify() {} });
   const agyFocused = view.render();
-  assert.deepEqual(agyFocused.items.map((card) => card.id), ["Antigravity", "Codex", "Claude", "OpenCode"]);
-  const agyText = collectText(agyFocused.items[0]);
+  assert.deepEqual(agyFocused.items.map((card) => card.id), ["Codex", "Claude", "Antigravity", "OpenCode"]);
+  const agyText = collectText(agyFocused.items.find((card) => card.id === "Antigravity"));
   assert.ok(agyText.includes("Antigravity"));
   assert.ok(agyText.includes("Google AI Pro"));
   assert.ok(agyText.includes("20.5%"));

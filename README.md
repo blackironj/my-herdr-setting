@@ -104,9 +104,9 @@ As soon as one or more remote machines (WSL, SSH, etc.) are registered in Herdr,
 
 ## Usage cards & provider picker
 
-1. Open `my-main` and look immediately above Settings for the usage rows. All providers start as one-line rows (`5h` / `W` percentages; OpenCode also shows `M` and hover shows reset times). Click a row to expand it into a full card with plan, progress bars, and reset times for its windows; click the expanded card again to collapse it (only one stays expanded at a time). The block resizes with the content: `140px` with all four local rows collapsed and ~`184px` with one expanded.
-2. Click the **`⚙`** button on the right of the usage header to toggle which providers (`Codex`, `Claude`, `Antigravity`, `OpenCode`) are shown and polled per environment (defaults: `local: ["codex", "claude", "antigravity", "opencode"]`, remote machines: `["claude"]`).
-   - Selections persist in `localStorage` and can be reset via `Reset to defaults`.
+1. Open `my-main` and look immediately above Settings for the usage rows. All providers start as one-line rows (`5h` / `W` percentages; OpenCode also shows `M` and hover shows reset times). Click a row to expand it in place into a full card with plan, progress bars, and reset times for its windows; click the expanded card again to collapse it (only one stays expanded at a time). The block resizes with the content: `140px` with all four local rows collapsed and ~`184px` with one expanded.
+2. Reorder providers by dragging the grip to the left of a provider icon (or any part of its row/expanded card) in the sidebar; an accent line marks the drop position. Click the **`⚙`** button on the right of the usage header to toggle which providers (`Codex`, `Claude`, `Antigravity`, `OpenCode`) are shown and polled per environment (defaults: `local: ["codex", "claude", "antigravity", "opencode"]`, remote machines: `["claude"]`).
+   - Selections and order persist in `localStorage` and can be reset via `Reset to defaults`.
 3. Refresh cadence: Codex refreshes every 60 seconds via `account/rateLimits/read`; OpenCode refreshes every 60 seconds via the local OpenCode CLI (`opencode api get /api/experimental/usage/limits`), showing its `Go` 5-hour, Weekly, and Monthly meters as three columns in the expanded card; Claude Code and Antigravity CLI update within 10 seconds of a response. Expired or missing windows show `No data` (or `—` in compact rows) until a fresh reading arrives. Amber begins at 75% used and red begins at 90%.
 
 ## Desk: agents ask, you answer in place
