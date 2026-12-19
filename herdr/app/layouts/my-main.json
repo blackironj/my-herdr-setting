@@ -83,7 +83,7 @@
           "id": "agent-quota",
           "type": "block",
           "size": {
-            "px": 258
+            "px": 140
           },
           "content": {
             "mod": "agent-quota"

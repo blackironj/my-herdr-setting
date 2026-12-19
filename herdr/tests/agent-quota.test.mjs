@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -22,11 +23,11 @@ const isWindows = process.platform === "win32";
 const collectorName = isWindows ? "antigravity-statusline.ps1" : "antigravity-statusline.mjs";
 const collectorSource = join(modDir, collectorName);
 
-function runCollector(scriptPath, input) {
+function runCollector(scriptPath, input, options = {}) {
   const [command, args] = isWindows
     ? ["pwsh", ["-NoProfile", "-NonInteractive", "-File", scriptPath]]
     : [process.execPath, [scriptPath]];
-  return execFileSync(command, args, { input, encoding: "utf8" });
+  return execFileSync(command, args, { input, encoding: "utf8", ...options });
 }
 
 const forwardFlag = isWindows ? /-ForwardCommandBase64 / : /--forward-command-base64 /;
@@ -201,6 +202,61 @@ test("antigravity collector parses 5h and weekly windows, plan tier, and edge va
   }
 });
 
+test("OpenCode quota collector maps rolling, weekly, and monthly meters", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "herdr opencode quota "));
+  try {
+    const binDir = join(scratch, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const responsePath = join(scratch, "response.json");
+    const fakeCli = join(binDir, isWindows ? "opencode.cmd" : "opencode");
+    writeFileSync(
+      fakeCli,
+      isWindows
+        ? '@echo off\r\ntype "%FAKE_OPENCODE_RESPONSE%"\r\n'
+        : '#!/bin/sh\ncat "$FAKE_OPENCODE_RESPONSE"\n',
+    );
+    if (!isWindows) chmodSync(fakeCli, 0o755);
+
+    const scriptPath = join(modDir, isWindows ? "opencode-quota.ps1" : "opencode-quota.mjs");
+    const env = {
+      ...process.env,
+      PATH: `${binDir}${isWindows ? ";" : ":"}${process.env.PATH ?? ""}`,
+      FAKE_OPENCODE_RESPONSE: responsePath,
+    };
+
+    writeFileSync(
+      responsePath,
+      JSON.stringify({
+        location: { directory: "/tmp" },
+        data: {
+          workspace: { id: "org_1", name: "Personal", usageURL: "https://opencode.ai/console/org_1" },
+          go: {
+            rolling: { percent: 10, limited: false, resetsAt: 1797692430000 },
+            weekly: { percent: 4, limited: false, resetsAt: 1797811200000 },
+            monthly: { percent: 2, limited: false, resetsAt: 1800352502000 },
+          },
+          budgets: [],
+        },
+      }),
+    );
+    const snapshot = JSON.parse(runCollector(scriptPath, undefined, { env }));
+    assert.equal(typeof snapshot.at, "number");
+    assert.equal(snapshot.plan, "Go");
+    assert.deepEqual(snapshot.windows, [
+      { minutes: 300, usedPercent: 10, resetsAt: 1797692430 },
+      { minutes: 10080, usedPercent: 4, resetsAt: 1797811200 },
+      { minutes: 43200, usedPercent: 2, resetsAt: 1800352502 },
+    ]);
+
+    writeFileSync(responsePath, JSON.stringify({ location: { directory: "/tmp" }, data: null }));
+    const signedOut = JSON.parse(runCollector(scriptPath, undefined, { env }));
+    assert.equal(signedOut.plan, null);
+    assert.deepEqual(signedOut.windows, []);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("installer configures Antigravity statusLine, preserves existing command, and is idempotent", () => {
   const scratch = mkdtempSync(join(tmpdir(), "herdr install space "));
   try {
@@ -261,7 +317,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
     const quotaIndex = sidebar.children.findIndex((node) => node.id === "agent-quota");
     const footerIndex = sidebar.children.findIndex((node) => node.id === "sidebar-footer");
     assert.equal(quotaIndex + 1, footerIndex);
-    assert.equal(sidebar.children[quotaIndex].size.px, 258);
+    assert.equal(sidebar.children[quotaIndex].size.px, 140);
 
     const installedAgy = JSON.parse(readFileSync(agySettingsPath, "utf8"));
     assert.equal(installedAgy.theme, "dark");
@@ -436,7 +492,7 @@ test("install.sh chains the Claude status line after the quota collector and mig
   }
 });
 
-test("AgentQuota view renders Codex, Claude, and Antigravity cards and distinguishes expired vs 0%", () => {
+test("AgentQuota view collapses providers into toggleable rows and shows OpenCode monthly usage", () => {
   let collapsed = false;
   const source = readFileSync(join(modDir, "main.js"), "utf8")
     .replace(/^import .*;\r?\n/gm, "")
@@ -473,34 +529,89 @@ test("AgentQuota view renders Codex, Claude, and Antigravity cards and distingui
       { minutes: 10080, usedPercent: 55, resetsAt: future + 86400 },
     ],
   };
+  view.opencode = {
+    plan: "Go",
+    windows: [
+      { minutes: 300, usedPercent: 10, resetsAt: future },
+      { minutes: 10080, usedPercent: 4, resetsAt: future + 86400 },
+      { minutes: 43200, usedPercent: 2, resetsAt: future + 30 * 86400 },
+    ],
+  };
 
+  // All providers start collapsed as rows in configured order; block height tracks expanded state.
   const tree = view.render();
-  assert.equal(tree.items.length, 3);
-  assert.deepEqual(tree.items.map((card) => card.id), ["Codex", "Claude", "Antigravity"]);
+  assert.equal(tree.items.length, 4);
+  assert.deepEqual(tree.items.map((card) => card.id), ["Codex", "Claude", "Antigravity", "OpenCode"]);
+  assert.equal(view.targetHeight(4, false, true), 140);
+  assert.equal(view.targetHeight(4, true, true), 184);
 
-  // Codex has 0% used (not expired) and omitted weekly window.
+  // Codex summary keeps 0% used (not expired) and shows missing weekly window as an em dash.
   const codexText = collectText(tree.items[0]);
   assert.ok(codexText.includes("0%"));
+  assert.ok(codexText.includes("—"));
   assert.ok(!codexText.includes("No data"));
-  assert.ok(!codexText.includes("Weekly used"));
 
-  // Claude has expired window -> No data + Awaiting reset update.
+  // Claude expired window is collapsed to an em dash in the compact row.
   const claudeText = collectText(tree.items[1]);
-  assert.ok(claudeText.includes("No data"));
-  assert.ok(claudeText.includes("Awaiting reset update"));
+  assert.ok(claudeText.includes("—"));
+  assert.ok(!claudeText.includes("No data"));
 
-  // Antigravity has both windows and plan badge.
-  const agyText = collectText(tree.items[2]);
+  // OpenCode compact row always includes the monthly (M) meter.
+  const opencodeRow = collectText(tree.items[3]);
+  assert.ok(opencodeRow.includes("OpenCode"));
+  assert.ok(opencodeRow.includes("M"));
+  assert.ok(opencodeRow.includes("10%"));
+  assert.ok(opencodeRow.includes("4%"));
+  assert.ok(opencodeRow.includes("2%"));
+
+  // Expanding OpenCode moves it to the full card first and shows all three windows.
+  view.toggleExpanded({ id: "local" }, "opencode", { notify() {} });
+  const opencodeFocused = view.render();
+  assert.deepEqual(opencodeFocused.items.map((card) => card.id), ["OpenCode", "Codex", "Claude", "Antigravity"]);
+  const opencodeFull = collectText(opencodeFocused.items[0]);
+  assert.ok(opencodeFull.includes("OpenCode"));
+  assert.ok(opencodeFull.includes("Go"));
+  assert.ok(opencodeFull.includes("5-hour"));
+  assert.ok(opencodeFull.includes("Weekly"));
+  assert.ok(opencodeFull.includes("Monthly"));
+  assert.ok(opencodeFull.includes("10%"));
+  assert.ok(opencodeFull.includes("4%"));
+  assert.ok(opencodeFull.includes("2%"));
+  assert.equal(opencodeFull.filter((text) => text.startsWith("Resets in")).length, 3);
+
+  // Toggling the same provider collapses it back to rows.
+  view.toggleExpanded({ id: "local" }, "opencode", { notify() {} });
+  const collapsedAgain = view.render();
+  assert.deepEqual(collapsedAgain.items.map((card) => card.id), ["Codex", "Claude", "Antigravity", "OpenCode"]);
+
+  // Expanding Claude exposes the expired-window details.
+  view.toggleExpanded({ id: "local" }, "claude", { notify() {} });
+  const claudeFocused = view.render();
+  assert.deepEqual(claudeFocused.items.map((card) => card.id), ["Claude", "Codex", "Antigravity", "OpenCode"]);
+  const claudeFull = collectText(claudeFocused.items[0]);
+  assert.ok(claudeFull.includes("No data"));
+  assert.ok(claudeFull.includes("Awaiting reset update"));
+
+  // Expanding Antigravity replaces the open Claude card and shows both windows + plan badge.
+  view.toggleExpanded({ id: "local" }, "antigravity", { notify() {} });
+  const agyFocused = view.render();
+  assert.deepEqual(agyFocused.items.map((card) => card.id), ["Antigravity", "Codex", "Claude", "OpenCode"]);
+  const agyText = collectText(agyFocused.items[0]);
   assert.ok(agyText.includes("Antigravity"));
   assert.ok(agyText.includes("Google AI Pro"));
   assert.ok(agyText.includes("20.5%"));
   assert.ok(agyText.includes("55%"));
 
-  // Collapsed sidebar renders all 3 icons including Antigravity's bundled icon.
+  // Collapsed sidebar renders all 4 icons, including OpenCode's bundled icon.
   collapsed = true;
   const collapsedTree = view.render();
   assert.deepEqual(
     collapsedTree.items.map((card) => card.items[0].src),
-    ["icons/codex.svg", "icons/claude.svg", "mods/agent-quota/icons/antigravity.svg"],
+    [
+      "icons/codex.svg",
+      "icons/claude.svg",
+      "mods/agent-quota/icons/antigravity.svg",
+      "mods/agent-quota/icons/opencode.svg",
+    ],
   );
 });

@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { Popover, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, home as userHome, machines, readTextFile, shared, spaces, theme, window } from "herdr";
+import { appHome, checking, exec, home as userHome, machines, readTextFile, run, shared, spaces, theme, window } from "herdr";
 
 const home = appHome();
 const refreshInterval = 60_000;
@@ -10,6 +10,7 @@ const LOCAL_PROVIDERS = [
   { key: "codex", label: "Codex", icon: "icons/codex.svg" },
   { key: "claude", label: "Claude", icon: "icons/claude.svg" },
   { key: "antigravity", label: "Antigravity", icon: "mods/agent-quota/icons/antigravity.svg" },
+  { key: "opencode", label: "OpenCode", icon: "mods/agent-quota/icons/opencode.svg" },
 ];
 
 const REMOTE_PROVIDERS = [
@@ -17,7 +18,7 @@ const REMOTE_PROVIDERS = [
   { key: "claude", label: "Claude", icon: "icons/claude.svg" },
 ];
 
-const DEFAULT_LOCAL_KEYS = ["codex", "claude", "antigravity"];
+const DEFAULT_LOCAL_KEYS = ["codex", "claude", "antigravity", "opencode"];
 const DEFAULT_REMOTE_KEYS = ["claude"];
 
 const SINGLE_LOCAL_CTX = {
@@ -96,18 +97,28 @@ function readWindow(window, label, now) {
   };
 }
 
-function usageMetric({ label, used, resetText }, t) {
+function windowFor(snapshot, minutes) {
+  const list = Array.isArray(snapshot?.windows) ? snapshot.windows : [];
+  return list.find((window) => window.minutes === minutes);
+}
+
+function usedPercentColor(used, t) {
+  return used >= 90 ? t.ansi9 : used >= 75 ? t.ansi11 : t.foreground;
+}
+
+function usageMetric({ label, used, resetText }, t, dense = false) {
   const color = used >= 90 ? t.ansi9 : used >= 75 ? t.ansi11 : t.accent;
   return v_flex().flex_1().min_w(0).gap(3)
     .child(h_flex().h(16).items_center().justify_between().gap(4)
-      .child(div().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(label + " used"))
-      .child(div().flex_none().font_semibold().text_size(used === null ? 10 : 11.5)
+      .child(div().min_w(0).truncate().text_size(dense ? 9.5 : 10.5).text_color(t.muted)
+        .child(dense ? label : label + " used"))
+      .child(div().flex_none().font_semibold().text_size(used === null ? 10 : dense ? 11 : 11.5)
         .text_color(used === null ? t.muted : t.foreground)
         .child(used === null ? "No data" : used + "%")))
     .child(div().w_full().h(4).rounded(2).overflow_hidden().bg(t.border)
       .when(used !== null, (track) => track.child(div()
         .w(Math.min(100, Math.max(0, used)) + "%").h_full().rounded(2).bg(color))))
-    .child(div().min_w(0).truncate().text_size(9.5).text_color(t.muted)
+    .child(div().min_w(0).truncate().text_size(dense ? 9 : 9.5).text_color(t.muted)
       .child(resetText));
 }
 
@@ -116,8 +127,12 @@ export default class AgentQuota extends View {
     this.codex = null;
     this.claude = null;
     this.antigravity = null;
+    this.opencode = null;
     this.codexUnavailable = false;
+    this.opencodeUnavailable = false;
     this.claudePlan = null;
+    this.expandedProvider = {};
+    this.height = null;
 
     // Remote machine caches keyed by machine name (supports any number of WSL/SSH contexts).
     this.remoteCodex = {};
@@ -197,11 +212,15 @@ export default class AgentQuota extends View {
     const next = { ...(this.customProviders ?? {}), [ctx.id]: order.filter((k) => current.has(k)) };
     this.customProviders = next;
     writeStoredProviders(next);
+    if (!enabling && this.expandedProvider[ctx.id] === provider) {
+      delete this.expandedProvider[ctx.id];
+    }
     if (enabling && cx && !checking()) {
       if (!ctx.machine) {
         if (provider === "codex") this.refreshCodex(cx);
         else if (provider === "claude") this.refreshClaude(cx);
         else if (provider === "antigravity") this.refreshAntigravity(cx);
+        else if (provider === "opencode") this.refreshOpenCode(cx);
       } else if (provider === "codex") {
         this.refreshRemoteCodex(ctx, cx);
       } else if (provider === "claude") {
@@ -244,10 +263,13 @@ export default class AgentQuota extends View {
     for (const ctx of this.contexts()) {
       const key = ctx.machine ?? "__local__";
       if (seen.has(key)) continue;
-      if (!this.hasProvider(ctx, "codex")) continue;
       seen.add(key);
-      if (!ctx.machine) this.refreshCodex(cx);
-      else this.refreshRemoteCodex(ctx, cx);
+      if (!ctx.machine) {
+        if (this.hasProvider(ctx, "codex")) this.refreshCodex(cx);
+        if (this.hasProvider(ctx, "opencode")) this.refreshOpenCode(cx);
+      } else if (this.hasProvider(ctx, "codex")) {
+        this.refreshRemoteCodex(ctx, cx);
+      }
     }
   }
 
@@ -286,6 +308,24 @@ export default class AgentQuota extends View {
         this.codexUnavailable = !this.codex.windows.length;
       } catch {
         this.codexUnavailable = true;
+      }
+      cx.notify();
+    });
+  }
+
+  refreshOpenCode(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const result = window()?.platform === "windows"
+          ? await exec("pwsh", [
+            "-NoProfile", "-NonInteractive",
+            "-File", `${home}/mods/agent-quota/opencode-quota.ps1`,
+          ], { timeout: 25_000 })
+          : await exec(await this.nodePath(), [`${home}/mods/agent-quota/opencode-quota.mjs`], { timeout: 25_000 });
+        this.opencode = JSON.parse(result.stdout);
+        this.opencodeUnavailable = false;
+      } catch {
+        this.opencodeUnavailable = true;
       }
       cx.notify();
     });
@@ -556,84 +596,178 @@ export default class AgentQuota extends View {
       );
   }
 
-  row(name, plan, snapshot, unavailable = false, iconPath = `icons/${name.toLowerCase()}.svg`, compact = false) {
-    const t = theme();
-    const collapsed = shared("sidebar.collapsed") === true;
-    const now = Date.now();
-    const list = Array.isArray(snapshot?.windows) ? snapshot.windows : [];
-    const windows = [[300, "5-hour"], [10080, "Weekly"]].flatMap(([minutes, label]) => {
-      const window = list.find((window) => window.minutes === minutes);
-      return window ? [readWindow(window, label, now)] : [];
-    });
-    const planLabel = plan?.replace(/[_-]/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
-      .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
-    const status = unavailable ? "Unavailable" : "Waiting for data";
-
-    const icon = image(iconPath).w(15).h(15).flex_none();
-    const card = v_flex().id(name).flex_1().min_h(0).w_full().rounded(7)
-      .bg(t.surface);
-    if (collapsed) {
-      return card.items_center().justify_center().child(icon);
-    }
-
-    return card.px(9).py(compact ? 4 : 6).gap(compact ? 3 : 5)
-      .child(h_flex().h(compact ? 17 : 19).items_center().gap(6)
-        .child(icon)
-        .child(div().min_w(0).truncate().font_semibold().text_size(compact ? 12 : 13).text_color(t.foreground).child(name))
-        .when(Boolean(planLabel), (header) => header
-          .child(div().min_w(0).truncate().rounded(4).px(5).bg(t.raised)
-            .text_size(10).text_color(t.muted).child(planLabel))))
-      .when(windows.length > 0, (panel) => panel
-        .child(h_flex().w_full().gap(12).children(windows.map((window) => usageMetric(window, t)))))
-      .when(windows.length === 0, (panel) => panel
-        .child(div().text_size(10.5).text_color(t.muted).child(status)));
-  }
-
-  cardsFor(ctx, compact) {
+  providerEntries(ctx) {
     const list = this.providersFor(ctx);
     const machine = ctx.machine;
     const isRemote = Boolean(machine);
     const remoteCodex = isRemote ? this.remoteCodex[machine] : null;
     const remoteClaude = isRemote ? this.remoteClaude[machine] : null;
     const offline = isRemote && !this.machineReady(machine) && !remoteCodex && !remoteClaude;
-    const cards = [];
+    const entries = [];
     for (const key of list) {
       if (key === "codex") {
-        cards.push(
-          this.row(
-            "Codex",
-            isRemote ? remoteCodex?.plan : this.codex?.plan,
-            isRemote ? remoteCodex : this.codex,
-            isRemote ? offline || Boolean(this.remoteCodexUnavailable[machine]) : this.codexUnavailable,
-            "icons/codex.svg",
-            compact,
-          ),
-        );
+        entries.push({
+          key,
+          name: "Codex",
+          icon: "icons/codex.svg",
+          plan: isRemote ? remoteCodex?.plan : this.codex?.plan,
+          snapshot: isRemote ? remoteCodex : this.codex,
+          unavailable: isRemote ? offline || Boolean(this.remoteCodexUnavailable[machine]) : this.codexUnavailable,
+        });
       } else if (key === "claude") {
-        cards.push(
-          this.row(
-            "Claude",
-            isRemote ? this.remoteClaudePlan[machine] : this.claudePlan,
-            isRemote ? remoteClaude : this.claude,
-            isRemote ? offline : false,
-            "icons/claude.svg",
-            compact,
-          ),
-        );
+        entries.push({
+          key,
+          name: "Claude",
+          icon: "icons/claude.svg",
+          plan: isRemote ? this.remoteClaudePlan[machine] : this.claudePlan,
+          snapshot: isRemote ? remoteClaude : this.claude,
+          unavailable: isRemote ? offline : false,
+        });
       } else if (key === "antigravity" && !isRemote) {
-        cards.push(
-          this.row(
-            "Antigravity",
-            this.antigravity?.plan,
-            this.antigravity,
-            false,
-            "mods/agent-quota/icons/antigravity.svg",
-            compact,
-          ),
-        );
+        entries.push({
+          key,
+          name: "Antigravity",
+          icon: "mods/agent-quota/icons/antigravity.svg",
+          plan: this.antigravity?.plan,
+          snapshot: this.antigravity,
+          unavailable: false,
+        });
+      } else if (key === "opencode" && !isRemote) {
+        entries.push({
+          key,
+          name: "OpenCode",
+          icon: "mods/agent-quota/icons/opencode.svg",
+          plan: this.opencode?.plan,
+          snapshot: this.opencode,
+          unavailable: this.opencodeUnavailable,
+        });
       }
     }
-    return cards;
+    return entries;
+  }
+
+  toggleExpanded(ctx, key, cx) {
+    if (this.expandedProvider[ctx.id] === key) delete this.expandedProvider[ctx.id];
+    else this.expandedProvider[ctx.id] = key;
+    cx?.notify();
+  }
+
+  expandedKeyFor(ctx, entries) {
+    const key = this.expandedProvider[ctx.id];
+    return key && entries.some((entry) => entry.key === key) ? key : null;
+  }
+
+  targetHeight(entryCount, expanded, withHeader) {
+    if (!entryCount) return withHeader ? 72 : 48;
+    const row = 24;
+    const pad = withHeader ? 10 : 12;
+    const header = withHeader ? 18 : 0;
+    const gap = withHeader ? 4 : 6;
+    const gaps = withHeader ? entryCount : Math.max(0, entryCount - 1);
+    return pad + header + row * entryCount + gap * gaps + (expanded ? 44 : 0);
+  }
+
+  syncHeight(entries, expandedKey, withHeader, collapsed) {
+    if (checking() || collapsed) return;
+    const target = this.targetHeight(entries.length, Boolean(expandedKey), withHeader);
+    if (target === this.height) return;
+    this.height = target;
+    run("layout.resize", { id: "agent-quota", px: target });
+  }
+
+  row(entry, onToggle) {
+    const { key, name, plan, snapshot, unavailable, icon: iconPath } = entry;
+    const t = theme();
+    const now = Date.now();
+    const showMonthly = key === "opencode";
+    const specs = showMonthly
+      ? [[300, "5-hour"], [10080, "Weekly"], [43200, "Monthly"]]
+      : [[300, "5-hour"], [10080, "Weekly"]];
+    const windows = specs.flatMap(([minutes, label]) => {
+      const window = windowFor(snapshot, minutes);
+      return window ? [readWindow(window, label, now)] : [];
+    });
+    const planLabel = plan?.replace(/[_-]/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+    const status = unavailable ? "Unavailable" : "Waiting for data";
+    const icon = image(iconPath).w(15).h(15).flex_none();
+
+    return v_flex().id(name).flex_none().w_full().rounded(7).bg(t.surface)
+      .px(9).py(4).gap(3)
+      .cursor_pointer()
+      .tooltip("Click to collapse")
+      .hover((style) => style.bg(t.hover))
+      .on_click((_event, cx) => onToggle(cx))
+      .child(h_flex().h(17).items_center().gap(6)
+        .child(icon)
+        .child(div().min_w(0).truncate().font_semibold().text_size(12).text_color(t.foreground).child(name))
+        .when(Boolean(planLabel), (header) => header
+          .child(div().min_w(0).truncate().rounded(4).px(5).bg(t.raised)
+            .text_size(10).text_color(t.muted).child(planLabel)))
+        .child(div().flex_1())
+        .child(div().flex_none().text_size(10).text_color(t.muted).child("▾")))
+      .when(windows.length > 0, (panel) => panel
+        .child(h_flex().w_full().gap(showMonthly ? 6 : 12).children(windows.map((window) => usageMetric(window, t, showMonthly)))))
+      .when(windows.length === 0, (panel) => panel
+        .child(div().text_size(10.5).text_color(t.muted).child(status)));
+  }
+
+  summaryRow(entry, onExpand) {
+    const { key, name, snapshot, unavailable, icon: iconPath } = entry;
+    const t = theme();
+    const now = Date.now();
+    const showMonthly = key === "opencode";
+    const mini = (label, minutes) => {
+      const window = windowFor(snapshot, minutes);
+      const metric = window ? readWindow(window, label, now) : null;
+      const used = metric?.used ?? null;
+      return h_flex().flex_none().items_center().gap(5)
+        .child(div().flex_none().text_size(9.5).text_color(t.muted).child(label))
+        .child(div().flex_none().text_size(10.5).font_semibold()
+          .text_color(used === null ? t.muted : usedPercentColor(used, t))
+          .child(used === null ? "—" : used + "%"));
+    };
+    const metrics = [mini("5h", 300), mini("W", 10080)];
+    if (showMonthly) metrics.push(mini("M", 43200));
+    const tooltip = unavailable
+      ? "Unavailable"
+      : (showMonthly
+        ? [[300, "5h"], [10080, "Weekly"], [43200, "Monthly"]]
+        : [[300, "5h"], [10080, "Weekly"]]).flatMap(([minutes, label]) => {
+        const window = windowFor(snapshot, minutes);
+        if (!window) return [];
+        const metric = readWindow(window, label, now);
+        return [`${label} ${metric.used === null ? "No data" : metric.used + "%"} · ${metric.resetText}`];
+      }).join("  |  ") || "Waiting for data";
+
+    return h_flex().id(name).flex_none().w_full().h(24).px(9).rounded(6).gap(6).items_center()
+      .cursor_pointer()
+      .tooltip(tooltip)
+      .hover((style) => style.bg(t.hover))
+      .on_click((_event, cx) => onExpand(cx))
+      .child(image(iconPath).w(14).h(14).flex_none())
+      .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.foreground).child(name))
+      .when(unavailable, (row) => row.child(div().flex_none().text_size(10).text_color(t.muted).child("Unavailable")))
+      .when(!unavailable, (row) => row.child(h_flex().flex_none().items_center().gap(14).children(metrics)))
+      .child(div().flex_none().text_size(10).text_color(t.muted).child("▸"));
+  }
+
+  collapsedCard(entry) {
+    const t = theme();
+    return v_flex().id(entry.name).flex_1().min_h(0).w_full().rounded(7).bg(t.surface)
+      .items_center().justify_center()
+      .child(image(entry.icon).w(15).h(15).flex_none());
+  }
+
+  cardsFor(ctx, entries, expandedKey) {
+    if (shared("sidebar.collapsed") === true) {
+      return entries.map((entry) => this.collapsedCard(entry));
+    }
+    const expanded = expandedKey ? entries.find((entry) => entry.key === expandedKey) : null;
+    const ordered = expanded ? [expanded, ...entries.filter((entry) => entry.key !== expandedKey)] : entries;
+    return ordered.map((entry) => entry.key === expandedKey
+      ? this.row(entry, (cx) => this.toggleExpanded(ctx, entry.key, cx))
+      : this.summaryRow(entry, (cx) => this.toggleExpanded(ctx, entry.key, cx)));
   }
 
   render() {
@@ -643,8 +777,10 @@ export default class AgentQuota extends View {
     const hasPopover = typeof Popover !== "undefined" && typeof svg === "function";
     const withHeader = multi || hasPopover;
     const activeCtx = this.activeContext();
-    const compact = withHeader && this.providersFor(activeCtx).length >= 3;
-    const cards = this.cardsFor(activeCtx, compact);
+    const entries = this.providerEntries(activeCtx);
+    const expandedKey = this.expandedKeyFor(activeCtx, entries);
+    this.syncHeight(entries, expandedKey, withHeader, collapsed);
+    const cards = this.cardsFor(activeCtx, entries, expandedKey);
 
     const root = v_flex()
       .size_full()

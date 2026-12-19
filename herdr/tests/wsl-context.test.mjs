@@ -129,26 +129,33 @@ test("AgentQuota renders N contexts, migrates legacy indiv/work keys, and toggle
   };
   view.remoteClaudePlan = { wsl: "Max", vps: "Pro" };
 
-  // Reset to defaults restores wsl -> ["claude"] and local -> ["codex", "claude", "antigravity"].
+  // Reset to defaults restores wsl -> ["claude"] and local -> ["codex", "claude", "antigravity", "opencode"].
   view.resetProviders({ notify() {} });
   const wslTree = view.render();
   assert.deepEqual(wslTree.items.map((item) => item.id), ["quota-env-header", "Claude"]);
   const wslText = collectText(wslTree);
   assert.ok(wslText.includes("Work · WSL"));
   assert.ok(wslText.includes("65%"));
-  assert.ok(wslText.includes("Max"));
   assert.ok(!wslText.includes("Antigravity"));
 
-  // Toggle Codex on for WSL context via UI helper and verify.
+  // Expanding Claude in the WSL context shows its plan badge; collapsing restores the row list.
+  view.toggleExpanded(contexts.items[1], "claude", { notify() {} });
+  assert.ok(collectText(view.render()).includes("Max"));
+  view.toggleExpanded(contexts.items[1], "claude", { notify() {} });
+
+  // Toggle Codex on for WSL context via UI helper and verify both collapsed rows render.
   view.toggleProvider(contexts.items[1], "codex", { notify() {} });
   const wslBothTree = view.render();
   assert.deepEqual(wslBothTree.items.map((item) => item.id), ["quota-env-header", "Codex", "Claude"]);
   assert.ok(collectText(wslBothTree).includes("45%"));
 
-  // Local context renders all 3 local providers.
+  // Local context renders all 4 local providers as collapsed rows.
   sharedState["my.context"] = "local";
   const localTree = view.render();
-  assert.deepEqual(localTree.items.map((item) => item.id), ["quota-env-header", "Codex", "Claude", "Antigravity"]);
+  assert.deepEqual(
+    localTree.items.map((item) => item.id),
+    ["quota-env-header", "Codex", "Claude", "Antigravity", "OpenCode"],
+  );
   assert.ok(collectText(localTree).includes("Local · Win"));
 
   // Third remote context ("vps") renders independently.
