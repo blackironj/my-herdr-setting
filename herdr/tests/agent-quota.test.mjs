@@ -447,7 +447,44 @@ function collectText(node, out = []) {
   return out;
 }
 
-test("install.sh chains the Claude status line after the quota collector and migrates pwsh wrappers", { skip: isWindows && "POSIX installer" }, () => {
+test("claude collector keeps the newest window when concurrent sessions report stale limits", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "herdr claude quota "));
+  try {
+    const name = isWindows ? "claude-statusline.ps1" : "claude-statusline.mjs";
+    const scriptPath = join(scratch, "mods", "agent-quota", name);
+    mkdirSync(join(scratch, "mods", "agent-quota"), { recursive: true });
+    copyFileSync(join(modDir, name), scriptPath);
+    const cachePath = join(scratch, "data", "agent-quota", "claude.json");
+    const report = (rateLimits) => {
+      runCollector(scriptPath, JSON.stringify({ rate_limits: rateLimits }));
+      return JSON.parse(readFileSync(cachePath, "utf8")).windows;
+    };
+
+    report({
+      five_hour: { used_percentage: 6, resets_at: 1800000000 },
+      seven_day: { used_percentage: 7, resets_at: 1800500000 },
+    });
+    assert.deepEqual(report({ seven_day: { used_percentage: 0, resets_at: 1800500000 } }), [
+      { minutes: 300, usedPercent: 6, resetsAt: 1800000000 },
+      { minutes: 10080, usedPercent: 7, resetsAt: 1800500000 },
+    ]);
+    assert.deepEqual(report({
+      five_hour: { used_percentage: 4, resets_at: 1800000000 },
+      seven_day: { used_percentage: 8, resets_at: 1800500000 },
+    }), [
+      { minutes: 300, usedPercent: 6, resetsAt: 1800000000 },
+      { minutes: 10080, usedPercent: 8, resetsAt: 1800500000 },
+    ]);
+    assert.deepEqual(report({ five_hour: { used_percentage: 1, resets_at: 1800018000 } }), [
+      { minutes: 300, usedPercent: 1, resetsAt: 1800018000 },
+      { minutes: 10080, usedPercent: 8, resetsAt: 1800500000 },
+    ]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("install.sh chains the Claude status line after the quota collector and migrates pwsh wrappers",{ skip: isWindows && "POSIX installer" }, () => {
   const scratch = mkdtempSync(join(tmpdir(), "herdr claude status "));
   try {
     const appHome = join(scratch, "herdr app home");

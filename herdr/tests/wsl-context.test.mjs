@@ -377,6 +377,22 @@ test("WSL claude-statusline.py collects 5h and weekly windows and ignores empty 
     });
     const preserved = JSON.parse(readFileSync(cachePath, "utf8"));
     assert.deepEqual(preserved.windows, first.windows);
+
+    execFileSync(pythonBin, [wslCollector], {
+      input: JSON.stringify({
+        rate_limits: {
+          five_hour: { used_percentage: 41, resets_at: 1800018000 },
+          seven_day: { used_percentage: 0, resets_at: 1800500000 },
+        },
+      }),
+      env: { ...process.env, HERDR_WSL_QUOTA_CACHE: cachePath },
+      encoding: "utf8",
+    });
+    const merged = JSON.parse(readFileSync(cachePath, "utf8"));
+    assert.deepEqual(merged.windows, [
+      { minutes: 300, usedPercent: 41, resetsAt: 1800018000 },
+      { minutes: 10080, usedPercent: 62, resetsAt: 1800500000 },
+    ]);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
