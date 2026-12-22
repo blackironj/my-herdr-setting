@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { test } from "node:test";
-import { acquireSession, claimKey, eligible } from "../app/mods/lazy-restore/restore.mjs";
+import { acquireSession, claimKey, eligible, foregroundAgent } from "../app/mods/lazy-restore/restore.mjs";
 import { AGENTS, command, stateOf } from "../app/mods/lazy-restore/vendor/lib/core.js";
 
 const mod = new URL("../app/mods/lazy-restore/", import.meta.url);
@@ -81,6 +81,40 @@ test("only the selected space restores and changing spaces defers queued session
   controller.scan(cx);
   await wait();
   assert.deepEqual(restored, ["t1", "t3"]);
+});
+
+test("a recovery still waiting in one space does not hold up another space", async () => {
+  const { controller, cx, wait, focus } = coordinator();
+  const restored = [];
+  let finishFirst;
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [entry("t1", "one"), entry("t3", "three")] };
+    restored.push(args[1]);
+    if (args[1] === "t1") await new Promise((resolve) => { finishFirst = resolve; });
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  const first = wait();
+  await new Promise((resolve) => setImmediate(resolve));
+  focus("space-two");
+  controller.scan(cx);
+  await wait();
+  assert.deepEqual(restored, ["t1", "t3"]);
+  focus("space-one");
+  controller.scan(cx);
+  assert.deepEqual(restored, ["t1", "t3"]);
+  finishFirst();
+  await first;
+  assert.equal(controller.busy.size, 0);
+});
+
+test("an agent started by hand is recognized by its live command line only", () => {
+  const running = (pid, ...argv) => ({ pid: 10, foreground: { pid, argv }, status: { app: "claude-code" } });
+  assert.equal(foregroundAgent(running(process.pid, "claude")), "claude");
+  assert.equal(foregroundAgent(running(process.pid, "opencode", "--session", "one")), "opencode");
+  assert.equal(foregroundAgent(running(process.pid, "pwsh")), null);
+  assert.equal(foregroundAgent(running(0, "claude")), null);
+  assert.equal(foregroundAgent(null), null);
 });
 
 test("running and interrupted agents are skipped while lost sessions restore sequentially", async () => {

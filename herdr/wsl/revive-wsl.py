@@ -561,6 +561,10 @@ def confirm_startup(address: str, shell_pid: int | None, target_agent: str, sess
         term = get_terminal(address)
         if not term or term.get("state") != "live":
             continue
+        fg = term.get("foreground") or {}
+        running = detect_agent_argv(fg.get("argv") or [])
+        if running and running != target_agent and pid_alive(fg.get("pid") or 0):
+            raise RuntimeError(f"{address} is busy with {running}. Quit it first.")
         cur_rec = read_record(term.get("labels"))
         if not cur_rec or cur_rec["session"] != session:
             continue
@@ -649,7 +653,11 @@ def cmd_restore(address: str, session: str, retry: bool) -> dict:
                     "revive.ended=",
                 ]
             )
-            run_hc(["send", address, line], drop_terminal_id=True, timeout=90.0)
+            try:
+                # Ending the client withdraws text hc holds back for a person's unsent draft.
+                run_hc(["send", address, line], drop_terminal_id=True, timeout=10.0)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(f"{address} has unsent input. Send or clear it, then retry.") from None
 
             if confirm_startup(address, entry["pid"], rec["agent"], session):
                 result = {"status": "restored"}

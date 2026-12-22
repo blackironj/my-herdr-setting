@@ -37,6 +37,8 @@ const SUPPORTED_AGENTS = new Set(["claude", "codex", "agy", "opencode"]);
 const CONFIRM_TIMEOUT_MS = 35_000;
 const CONFIRM_POLL_MS = 250;
 const IDLE_POLL_MS = 250;
+/** `hc send` waits for a person's unsent draft and types right after it; ending the client withdraws the text. */
+const SEND_HOLD_MS = 10_000;
 
 function whichCli(bin) {
   const exts = IS_WIN ? ["", ...(process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
@@ -404,6 +406,12 @@ export async function acquireSession(path) {
   return false;
 }
 
+/** The agent named by a live foreground command line; unlike liveAgent, never a stale status report. */
+export function foregroundAgent(term) {
+  const fg = term?.foreground;
+  return fg?.argv && fg.pid && ownerAlive(fg.pid) ? agentKey(null, fg.argv) : null;
+}
+
 async function sendResume(term, rec, shellSince) {
   const address = term.address;
   const fg = term.foreground;
@@ -435,7 +443,12 @@ async function sendResume(term, rec, shellSince) {
 
   await labelTerminal(address, resumedArgs({ pid: term.pid, since: shellSince }));
   const { HC_TERMINAL_ID: _, ...env } = process.env;
-  await hc(["send", address, line], env, { timeout: 90_000 });
+  try {
+    await hc(["send", address, line], env, { timeout: SEND_HOLD_MS });
+  } catch (error) {
+    if (error.killed) throw new Error(`${address} has unsent input. Send or clear it, then retry.`);
+    throw error;
+  }
   return "sent";
 }
 
@@ -445,15 +458,10 @@ async function confirmStartup(address, shellPid, agent, session) {
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
     tick += 1;
-    try {
-      const current = await getTerminal(address);
-      const currentRec = readRecord(current.labels);
-      if (liveAgent(current) === agent && currentRec?.session === session) {
-        return true;
-      }
-    } catch {
-      /* transient hc get error during startup */
-    }
+    const current = await getTerminal(address).catch(() => null);
+    if (liveAgent(current) === agent && readRecord(current.labels)?.session === session) return true;
+    const running = foregroundAgent(current);
+    if (running && running !== agent) throw new Error(`${address} is busy with ${AGENTS[running].name}. Quit it first.`);
     // ConPTY foreground updates can lag behind process creation on Windows; check child
     // processes at ~500 ms and every ~1 s thereafter without blocking fast hc get ticks.
     if (tick === 2 || (tick > 2 && tick % 4 === 2)) {

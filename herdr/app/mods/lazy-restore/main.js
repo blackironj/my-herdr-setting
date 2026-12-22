@@ -53,11 +53,11 @@ function qualifyAddress(address, machine) {
 
 export default class LazyRestore extends View {
   init(_props, cx) {
-    this.busy = false;
+    this.busy = new Set();
     this.signature = "";
     this.failures = new Map();
     this.attempted = new Set();
-    this.message = "";
+    this.messages = new Map();
     this.remoteHomes = {};
     this.unsupportedMachines = new Set();
     if (checking()) return;
@@ -67,19 +67,19 @@ export default class LazyRestore extends View {
 
   targets() {
     const space = spaces().find((space) => space.active);
-    if (!space) return { machine: null, addresses: [] };
+    if (!space) return { space: null, machine: null, addresses: [] };
     const machine = space.machine ?? null;
     if (machine && this.unsupportedMachines.has(machine)) {
-      return { machine, addresses: [] };
+      return { space: space.id, machine, addresses: [] };
     }
     if (machine && typeof machines === "function" && !machines().some((m) => m.name === machine && m.layout === "ready")) {
-      return { machine, addresses: [] };
+      return { space: space.id, machine, addresses: [] };
     }
     const tabs = new Set(space.tabs.map((tab) => tab.id));
     const addresses = panes()
       .filter((pane) => pane.terminal && tabs.has(pane.tab))
       .map((pane) => pane.terminal);
-    return { machine, addresses };
+    return { space: space.id, machine, addresses };
   }
 
   async resolveRemoteHome(machine) {
@@ -101,9 +101,9 @@ export default class LazyRestore extends View {
   }
 
   scan(cx) {
-    if (checking() || !window()?.visible || this.busy) return;
-    const { machine, addresses } = this.targets();
-    if (!addresses.length) return;
+    if (checking() || !window()?.visible) return;
+    const { space, machine, addresses } = this.targets();
+    if (!addresses.length || this.busy.has(space)) return;
     const known = terminals().filter(
       (terminal) => addresses.includes(terminal.address) && terminal.labels?.["revive.session"],
     );
@@ -131,7 +131,7 @@ export default class LazyRestore extends View {
       if (clearedFailure) cx.notify();
       return;
     }
-    this.busy = true;
+    this.busy.add(space);
     cx.spawn(async (cx) => {
       try {
         const result = await this.command(["list"], machine);
@@ -167,7 +167,7 @@ export default class LazyRestore extends View {
           const key = JSON.stringify([address, entry.pid, entry.shellSince, entry.rec.session]);
           if (this.attempted.has(key)) continue;
           this.attempted.add(key);
-          this.message = machine ? `Restoring ${machine} session…` : "Restoring session…";
+          this.messages.set(space, machine ? `Restoring ${machine} session…` : "Restoring session…");
           cx.notify();
           const restored = await this.command(
             ["restore", stripMachine(address, machine), entry.rec.session],
@@ -178,14 +178,14 @@ export default class LazyRestore extends View {
           }
         }
       } catch {
-        this.message = "Session restore unavailable";
+        this.messages.set(space, "Session restore unavailable");
         this.signature = "";
         return;
       } finally {
-        this.busy = false;
+        this.busy.delete(space);
         cx.notify();
       }
-      this.message = "";
+      this.messages.delete(space);
       cx.notify();
     });
   }
@@ -217,10 +217,10 @@ export default class LazyRestore extends View {
   }
 
   retry(cx) {
-    const { machine, addresses } = this.targets();
+    const { space, machine, addresses } = this.targets();
     const failure = [...this.failures.values()].find(({ entry }) => addresses.includes(entry.address));
-    if (!failure || this.busy) return;
-    this.busy = true;
+    if (!failure || this.busy.has(space)) return;
+    this.busy.add(space);
     cx.spawn(async (cx) => {
       try {
         const { entry } = failure;
@@ -234,9 +234,9 @@ export default class LazyRestore extends View {
           this.failures.set(entry.address, { entry, message: result.message });
         }
       } catch {
-        this.message = "Session restore unavailable";
+        this.messages.set(space, "Session restore unavailable");
       } finally {
-        this.busy = false;
+        this.busy.delete(space);
         cx.notify();
       }
     });
@@ -245,9 +245,10 @@ export default class LazyRestore extends View {
   render(cx) {
     this.scan(cx);
     const t = theme();
-    const { addresses } = this.targets();
+    const { space, addresses } = this.targets();
+    const message = this.messages.get(space) ?? "";
     const failed = [...this.failures.values()].some(({ entry }) => addresses.includes(entry.address));
-    const height = this.message || failed ? 22 : 0;
+    const height = message || failed ? 22 : 0;
     if (!checking() && height !== this.height) {
       this.height = height;
       run("layout.resize", { id: "lazy-restore", px: height });
@@ -259,8 +260,8 @@ export default class LazyRestore extends View {
       .gap(8)
       .text_size(11)
       .text_color(t.muted)
-      .child(div().flex_1().truncate().child(this.message || (failed ? "Session restore failed" : "")))
-      .when(failed && !this.busy, (row) =>
+      .child(div().flex_1().truncate().child(message || (failed ? "Session restore failed" : "")))
+      .when(failed && !this.busy.has(space), (row) =>
         row.child(
           div()
             .id("retry")
