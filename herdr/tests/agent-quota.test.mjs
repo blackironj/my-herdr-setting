@@ -305,6 +305,7 @@ test("installer configures Antigravity statusLine, preserves existing command, a
       CODEX_HOME: codexDir,
       ANTIGRAVITY_CONFIG_DIR: agyDir,
       ANTIGRAVITY_HOOKS_DIR: agyHooksDir,
+      OPENCODE_CONFIG_DIR: join(scratch, "opencode config dir"),
     };
 
     // First install: wraps existing custom statusLine and backs up original settings.
@@ -500,6 +501,7 @@ test("install.sh chains the Claude status line after the quota collector and mig
       CODEX_HOME: join(scratch, "codex home"),
       ANTIGRAVITY_CONFIG_DIR: join(scratch, "agy config"),
       ANTIGRAVITY_HOOKS_DIR: join(scratch, "agy hooks"),
+      OPENCODE_CONFIG_DIR: join(scratch, "opencode config"),
     };
 
     runInstaller({ env });

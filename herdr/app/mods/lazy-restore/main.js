@@ -3,17 +3,19 @@ import { h_flex } from "gpui-base";
 import { appHome, checking, exec, machines, panes, readTextFile, run, shared, spaces, terminals, theme, window } from "herdr";
 
 const REMOTE_SCRIPT_REL = ".config/herdr-wsl-revive/revive-wsl.py";
-const SUPPORTED_AGENTS = new Set(["claude", "codex", "agy"]);
+const SUPPORTED_AGENTS = new Set(["claude", "codex", "agy", "opencode"]);
 const SHELL_NAMES = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "pwsh", "powershell", "cmd"]);
 const AGENT_BINS = {
   claude: new Set(["claude"]),
   codex: new Set(["codex"]),
   agy: new Set(["agy", "antigravity"]),
+  opencode: new Set(["opencode"]),
 };
 const AGENT_APPS = {
   claude: new Set(["claude", "claude-code"]),
   codex: new Set(["codex"]),
   agy: new Set(["agy", "antigravity"]),
+  opencode: new Set(["opencode"]),
 };
 
 function baseWord(word) {
@@ -158,7 +160,7 @@ export default class LazyRestore extends View {
             entry.state !== "lost" ||
             !entry.rec?.auto ||
             entry.unrecorded ||
-            !["claude", "codex", "agy"].includes(entry.rec.agent)
+            !SUPPORTED_AGENTS.has(entry.rec.agent)
           ) {
             continue;
           }

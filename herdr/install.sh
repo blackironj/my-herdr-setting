@@ -27,6 +27,7 @@ claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 codex=${CODEX_HOME:-$HOME/.codex}
 antigravity=${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}
 antigravity_hooks=${ANTIGRAVITY_HOOKS_DIR:-$HOME/.gemini/config}
+opencode=${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}
 backup=$app/backups/my-setting-$(date +%Y%m%d-%H%M%S)-$$
 staged=$(mktemp)
 trap 'rm -f "$staged"' EXIT
@@ -66,6 +67,7 @@ configure agent-quota runtime "$app/data/agent-quota/runtime.json" app/data/agen
 configure lazy-restore claude "$claude/settings.json" claude/settings.json
 configure lazy-restore codex "$codex/hooks.json" codex/hooks.json
 configure lazy-restore agy "$antigravity_hooks/hooks.json" antigravity/hooks.json
+configure lazy-restore opencode "$opencode/cli.json" opencode/cli.json
 configure lazy-restore programs "$app/programs.json" app/programs.json
 configure lazy-restore runtime "$app/data/lazy-restore/runtime.json" app/data/lazy-restore/runtime.json
 

@@ -293,6 +293,7 @@ test("installer installs the universal Desktop setup idempotently", () => {
       CODEX_HOME: join(scratch, "codex"),
       ANTIGRAVITY_CONFIG_DIR: join(scratch, "agy"),
       ANTIGRAVITY_HOOKS_DIR: join(scratch, "agy-hooks"),
+      OPENCODE_CONFIG_DIR: join(scratch, "opencode"),
     };
 
     execFileSync(installCommand, installArgs, {

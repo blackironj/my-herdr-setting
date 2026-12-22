@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { test } from "node:test";
 import { acquireSession, claimKey, eligible } from "../app/mods/lazy-restore/restore.mjs";
-import { AGENTS, stateOf } from "../app/mods/lazy-restore/vendor/lib/core.js";
+import { AGENTS, command, stateOf } from "../app/mods/lazy-restore/vendor/lib/core.js";
 
 const mod = new URL("../app/mods/lazy-restore/", import.meta.url);
 const entry = (address, session) => ({
@@ -142,9 +142,51 @@ test("hook configuration preserves existing hooks and is idempotent", () => {
     const agyHook = process.platform === "win32" ? /hook\.ps1.*-Agent agy/ : /revive\.mjs' hook --agent agy/;
     assert.match(agySecond.revive.SessionStart[0].command, agyHook);
     assert.match(agySecond.revive.Stop[0].command, agyHook);
+
+    const opencodeCli = join(scratch, "cli.json");
+    writeFileSync(opencodeCli, JSON.stringify({
+      theme: "original",
+      plugins: ["acme-plugin", { package: "other-plugin", options: { strict: true } }],
+    }));
+    const runOpenCode = () => JSON.parse(execFileSync(process.execPath, [fileURLToPath(configure), "opencode", opencodeCli], { encoding: "utf8" }));
+    const opencodeFirst = runOpenCode();
+    writeFileSync(opencodeCli, JSON.stringify(opencodeFirst));
+    const opencodeSecond = runOpenCode();
+    assert.deepEqual(opencodeSecond, opencodeFirst);
+    assert.equal(opencodeSecond.theme, "original");
+    assert.equal(opencodeSecond.plugins.length, 3);
+    assert.equal(opencodeSecond.plugins[0], "acme-plugin");
+    assert.deepEqual(opencodeSecond.plugins[1], { package: "other-plugin", options: { strict: true } });
+    const opencodeEntry = opencodeSecond.plugins[2];
+    assert.match(opencodeEntry.package.replaceAll("\\", "/"), /\/mods\/lazy-restore\/opencode$/);
+    assert.match(opencodeEntry.options.engine.replaceAll("\\", "/"), /\/mods\/lazy-restore\/vendor\/revive\.mjs$/);
+    assert.ok(opencodeEntry.options.node);
   } finally {
     rmSync(scratch, { recursive: true });
   }
+});
+
+test("OpenCode sessions are eligible for lazy restore and resume by session ID", async () => {
+  const opencodeEntry = { ...entry("t1", "ses_opencode_1"), rec: { agent: "opencode", session: "ses_opencode_1", auto: true } };
+  assert.equal(eligible(opencodeEntry), true);
+  assert.deepEqual(AGENTS.opencode.resume("ses_opencode_1", ["--auto", "--standalone"]), [
+    "opencode", "--auto", "--standalone", "--session", "ses_opencode_1",
+  ]);
+  assert.deepEqual(command({ agent: "opencode", session: "ses_opencode_1", flags: ["--auto", "--standalone"] }, "resume", { unattended: true }), [
+    "opencode", "--standalone", "--session", "ses_opencode_1",
+  ]);
+  assert.equal(AGENTS.opencode.end("exit"), "forget");
+  assert.equal(AGENTS.opencode.end("other"), "keep");
+  const { controller, cx, wait } = coordinator();
+  const restored = [];
+  controller.command = async (args) => {
+    if (args[0] === "list") return { entries: [opencodeEntry] };
+    restored.push([...args]);
+    return { status: "restored" };
+  };
+  controller.init({}, cx);
+  await wait();
+  assert.deepEqual(restored, [["restore", "t1", "ses_opencode_1"]]);
 });
 
 test("Antigravity CLI sessions are eligible for lazy restore and resume by conversation ID", async () => {

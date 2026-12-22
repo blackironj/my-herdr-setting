@@ -429,6 +429,28 @@ export const AGENTS = {
       "--mode": unless("plan"),
     },
   },
+  // OpenCode, checked against opencode 2.6.6: the TUI plugin configured in
+  // ~/.config/opencode/cli.json records the active session on its terminal
+  // (the TUI process runs inside the terminal even when it talks to the shared
+  // background service). `opencode --session <id>` reopens the same session in
+  // that folder; `run` and the management subcommands are one-shot.
+  opencode: {
+    name: "OpenCode",
+    bin: "opencode",
+    apps: ["opencode"],
+    resume: (id, flags) => ["opencode", ...flags, "--session", id],
+    fork: null,
+    end: (reason) => (reason === "clear" || reason === "resume" ? "ignore" : reason === "exit" ? "forget" : "keep"),
+    env: ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB", "XDG_CONFIG_HOME", "XDG_DATA_HOME"],
+    oneShot: opencodeOneShot,
+    carry: {
+      "--auto": 0,
+      "--standalone": 0,
+    },
+    unattended: {
+      "--auto": true,
+    },
+  },
   // Muse, checked against muse 1.4.24 on macOS: its hooks come from a plugin
   // bundle (see revive.mjs), and get Claude Code's input. SessionStart fires
   // at a session's first answer (source "startup") and at the first message
@@ -492,6 +514,20 @@ function museOneShot(args) {
 
 /** Copilot CLI's subcommands: each runs once and quits, with no session to resume. */
 const COPILOT_COMMANDS = new Set(["login", "logout", "help", "init", "config", "update", "version", "workflow", "sessions", "memories", "plugin", "mcp", "skill", "instruction", "lsp", "sandbox", "completion", "app"]);
+
+/** OpenCode's non-interactive subcommands, and flags whose value may look like one. */
+const OPENCODE_COMMANDS = new Set(["upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "mcp", "plugin", "models", "stats", "run", "session", "service", "reload", "machine", "pair", "serve"]);
+const OPENCODE_VALUE_FLAGS = new Set(["--session", "-s", "--prompt", "-p", "--server"]);
+function opencodeOneShot(args) {
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word === "--") return false;
+    if (OPENCODE_VALUE_FLAGS.has(word)) { i++; continue; }
+    if (word.startsWith("-")) continue;
+    return OPENCODE_COMMANDS.has(word);
+  }
+  return false;
+}
 
 /**
  * A program's name from one command-line word: the last part of its path. On

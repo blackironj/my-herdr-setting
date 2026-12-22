@@ -31,8 +31,9 @@ const AGENT_HINTS = {
   claude: /\bclaude(?:\.exe)?\b/i,
   codex: /\bcodex(?:\.exe)?\b/i,
   agy: /\b(?:agy|antigravity)(?:\.exe)?\b/i,
+  opencode: /\bopencode(?:\.exe)?\b/i,
 };
-const SUPPORTED_AGENTS = new Set(["claude", "codex", "agy"]);
+const SUPPORTED_AGENTS = new Set(["claude", "codex", "agy", "opencode"]);
 const CONFIRM_TIMEOUT_MS = 35_000;
 const CONFIRM_POLL_MS = 250;
 const IDLE_POLL_MS = 250;

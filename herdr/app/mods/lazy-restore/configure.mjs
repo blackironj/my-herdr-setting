@@ -67,7 +67,24 @@ if (kind === "runtime") {
       hook.command = command;
     }
   }
+} else if (kind === "opencode") {
+  if (document.plugins !== undefined && !Array.isArray(document.plugins)) {
+    throw new Error("OpenCode cli.json must contain a plugins array.");
+  }
+  const pluginDir = join(here, "opencode").replaceAll("\\", "/");
+  const enginePath = join(here, "vendor/revive.mjs").replaceAll("\\", "/");
+  const isOurs = (entry) => {
+    const target = typeof entry === "string" ? entry : entry?.package;
+    return typeof target === "string" && /\/mods\/lazy-restore\/opencode\/?$/.test(target.replaceAll("\\", "/"));
+  };
+  document = {
+    ...document,
+    plugins: [
+      ...(document.plugins ?? []).filter((entry) => !isOurs(entry)),
+      { package: pluginDir, options: { node, engine: enginePath } },
+    ],
+  };
 } else {
-  throw new Error("Expected runtime, programs, claude, codex or agy configuration.");
+  throw new Error("Expected runtime, programs, claude, codex, agy or opencode configuration.");
 }
 console.log(JSON.stringify(document, null, 2));

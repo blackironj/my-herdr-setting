@@ -21,10 +21,14 @@ $antigravity = if ($env:ANTIGRAVITY_CONFIG_DIR) { $env:ANTIGRAVITY_CONFIG_DIR }
     else { Join-Path $HOME '.gemini/antigravity-cli' }
 $antigravityHooks = if ($env:ANTIGRAVITY_HOOKS_DIR) { $env:ANTIGRAVITY_HOOKS_DIR }
     else { Join-Path $HOME '.gemini/config' }
+$opencode = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR }
+    elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'opencode' }
+    else { Join-Path $HOME '.config/opencode' }
 $app = [IO.Path]::GetFullPath($app)
 $claude = [IO.Path]::GetFullPath($claude)
 $antigravity = [IO.Path]::GetFullPath($antigravity)
 $antigravityHooks = [IO.Path]::GetFullPath($antigravityHooks)
+$opencode = [IO.Path]::GetFullPath($opencode)
 $backup = Join-Path $app ('backups/my-setting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffff'))
 $utf8 = [Text.UTF8Encoding]::new($false)
 $null = Get-Command node -CommandType Application -ErrorAction Stop
@@ -150,6 +154,7 @@ foreach ($target in @(
     @{ Kind = 'claude'; Path = $settingsPath; Backup = 'claude/settings.json' },
     @{ Kind = 'codex'; Path = (Join-Path $codex 'hooks.json'); Backup = 'codex/hooks.json' },
     @{ Kind = 'agy'; Path = (Join-Path $antigravityHooks 'hooks.json'); Backup = 'antigravity/hooks.json' },
+    @{ Kind = 'opencode'; Path = (Join-Path $opencode 'cli.json'); Backup = 'opencode/cli.json' },
     @{ Kind = 'programs'; Path = (Join-Path $app 'programs.json'); Backup = 'app/programs.json' },
     @{ Kind = 'runtime'; Path = (Join-Path $app 'data/lazy-restore/runtime.json'); Backup = 'app/data/lazy-restore/runtime.json' }
 )) {

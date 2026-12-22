@@ -79,6 +79,7 @@ test("installer merges Herdr Desktop settings, backs up the original once, and i
       CODEX_HOME: join(scratch, "codex home dir"),
       ANTIGRAVITY_CONFIG_DIR: join(scratch, "antigravity config dir"),
       ANTIGRAVITY_HOOKS_DIR: join(scratch, "antigravity hooks dir"),
+      OPENCODE_CONFIG_DIR: join(scratch, "opencode config dir"),
     };
     mkdirSync(appHome, { recursive: true });
     const settingsPath = join(appHome, "settings.json");
@@ -129,6 +130,7 @@ test("installer writes the repository's settings into a fresh app home", () => {
       CODEX_HOME: join(scratch, "codex home dir"),
       ANTIGRAVITY_CONFIG_DIR: join(scratch, "antigravity config dir"),
       ANTIGRAVITY_HOOKS_DIR: join(scratch, "antigravity hooks dir"),
+      OPENCODE_CONFIG_DIR: join(scratch, "opencode config dir"),
     });
     assert.deepEqual(JSON.parse(readFileSync(join(appHome, "settings.json"), "utf8")), repositorySettings);
   } finally {
